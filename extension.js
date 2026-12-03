@@ -152,7 +152,11 @@ export default class ElsaCuteWinStartExtension extends Extension {
         if (!target) {
             target = this._panels.find(p => p.startMenu);
         }
-        if (!target) return;
+        if (!target) {
+            // Failsafe: never leave Super/Win as a dead key
+            Main.overview.toggle();
+            return;
+        }
 
         for (const p of this._panels) {
             if (p !== target && p.startMenu) p.startMenu.close();
@@ -425,13 +429,34 @@ export default class ElsaCuteWinStartExtension extends Extension {
         const showTray = this._settings.get_boolean('show-system-tray');
         const showClock = this._settings.get_boolean('show-clock');
 
+        // Auto-fallback: if only 1 screen is active, or if none of the active screens
+        // have a taskbar enabled, force the taskbar onto the primary screen so the user
+        // is never left without a taskbar or Start Menu.
+        const anyEnabled = detected.some(monInfo => {
+            const cfg = configs[monInfo.connector];
+            return cfg ? cfg.enabled !== false : true;
+        });
+
+        let fallbackIndex = -1;
+        if (detected.length === 1 || !anyEnabled) {
+            const primaryMon = detected.find(m => m.primary) || detected[0];
+            if (primaryMon) fallbackIndex = primaryMon.index;
+        }
+
         for (const monInfo of detected) {
             const cfg = Object.assign(
                 { enabled: true, position: 'bottom', taskSource: 'this', customSources: [] },
                 configs[monInfo.connector] || {}
             );
 
-            if (!cfg.enabled) continue;
+            const isFallback = monInfo.index === fallbackIndex;
+            if (!cfg.enabled && !isFallback) continue;
+
+            // When falling back onto a screen that was disabled while docked,
+            // show tasks from all screens so no open windows are hidden.
+            if (isFallback && !cfg.enabled) {
+                cfg.taskSource = 'all';
+            }
 
             const monitor = Main.layoutManager.monitors[monInfo.index];
             const yPos = cfg.position === 'top'
