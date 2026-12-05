@@ -160,6 +160,87 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
         window.add(tasksPage);
         addCuteHeader(tasksPage);
 
+        const menuSizeGroup = new Adw.PreferencesGroup({
+            title: '📐 Start Menu Size',
+            description: 'Adjust the Start Menu width and height to see more apps at once.',
+        });
+        tasksPage.add(menuSizeGroup);
+
+        let isResettingSize = false;
+
+        const savedW = settings.get_int('menu-width');
+        const savedH = settings.get_int('menu-height');
+
+        const widthRow = new Adw.ActionRow({
+            title: 'Menu Width',
+            subtitle: 'Widen the menu to give app names more breathing room',
+        });
+        const widthValLabel = new Gtk.Label({
+            label: savedW > 0 ? `${savedW}px` : 'Default',
+            width_chars: 7,
+            valign: Gtk.Align.CENTER,
+        });
+        const widthScale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 440, 1000, 10);
+        widthScale.set_size_request(180, -1);
+        widthScale.set_valign(Gtk.Align.CENTER);
+        widthScale.set_draw_value(false);
+        widthScale.set_value(savedW > 0 ? savedW : 540);
+        widthScale.connect('value-changed', () => {
+            if (isResettingSize) return;
+            const v = Math.round(widthScale.get_value());
+            widthValLabel.set_label(`${v}px`);
+            settings.set_int('menu-width', v);
+        });
+        widthRow.add_suffix(widthValLabel);
+        widthRow.add_suffix(widthScale);
+        menuSizeGroup.add(widthRow);
+
+        const heightRow = new Adw.ActionRow({
+            title: 'Menu Height',
+            subtitle: 'Make the menu taller to see more programs without scrolling',
+        });
+        const heightValLabel = new Gtk.Label({
+            label: savedH > 0 ? `${savedH}px` : 'Default',
+            width_chars: 7,
+            valign: Gtk.Align.CENTER,
+        });
+        const heightScale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 360, 920, 10);
+        heightScale.set_size_request(180, -1);
+        heightScale.set_valign(Gtk.Align.CENTER);
+        heightScale.set_draw_value(false);
+        heightScale.set_value(savedH > 0 ? savedH : 490);
+        heightScale.connect('value-changed', () => {
+            if (isResettingSize) return;
+            const v = Math.round(heightScale.get_value());
+            heightValLabel.set_label(`${v}px`);
+            settings.set_int('menu-height', v);
+        });
+        heightRow.add_suffix(heightValLabel);
+        heightRow.add_suffix(heightScale);
+        menuSizeGroup.add(heightRow);
+
+        const resetSizeRow = new Adw.ActionRow({
+            title: 'Reset Start Menu Size',
+            subtitle: 'Restore the Start Menu back to its default width and height',
+        });
+        const resetSizeBtn = new Gtk.Button({
+            label: '↺ Reset',
+            valign: Gtk.Align.CENTER,
+        });
+        resetSizeBtn.connect('clicked', () => {
+            isResettingSize = true;
+            settings.set_int('menu-width', 0);
+            settings.set_int('menu-height', 0);
+            widthScale.set_value(540);
+            heightScale.set_value(490);
+            widthValLabel.set_label('Default');
+            heightValLabel.set_label('Default');
+            isResettingSize = false;
+            window.add_toast(new Adw.Toast({ title: '✨ Start Menu size reset to default!', timeout: 3 }));
+        });
+        resetSizeRow.add_suffix(resetSizeBtn);
+        menuSizeGroup.add(resetSizeRow);
+
         const menuGroup = new Adw.PreferencesGroup({
             title: 'Open-Shell Start Menu',
             description: 'Right-click any app inside the Start Menu to Pin or Unpin it.',

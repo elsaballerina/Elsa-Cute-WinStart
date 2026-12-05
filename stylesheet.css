@@ -287,7 +287,7 @@
 }
 
 .ecws-win7-left {
-    width: 310px;
+    min-width: 240px;
     padding: 10px;
     spacing: 8px;
     border-radius: 10px;
@@ -467,4 +467,44 @@
     color: inherit;
     background-color: rgba(255, 255, 255, 0.16);
     border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+
+/* Phase 1: Drag-to-Resize Start Menu Handles */
+.ecws-resize-edge-h {
+    min-height: 8px;
+    height: 8px;
+    background-color: transparent;
+    border-top: 2px solid transparent;
+    transition-duration: 120ms;
+}
+.ecws-resize-edge-v {
+    min-width: 10px;
+    width: 10px;
+    background-color: transparent;
+    border-right: 2px solid transparent;
+    transition-duration: 120ms;
+}
+.ecws-resize-corner {
+    min-width: 12px;
+    min-height: 8px;
+    width: 12px;
+    height: 8px;
+    background-color: transparent;
+    border-top: 2px solid transparent;
+    border-right: 2px solid transparent;
+    transition-duration: 120ms;
+}
+.ecws-resize-edge-h:hover,
+.ecws-resize-edge-h.dragging {
+    border-top-color: rgba(190, 150, 255, 0.8);
+}
+.ecws-resize-edge-v:hover,
+.ecws-resize-edge-v.dragging {
+    border-right-color: rgba(190, 150, 255, 0.8);
+}
+.ecws-resize-corner:hover,
+.ecws-resize-corner.dragging {
+    border-top-color: rgba(215, 180, 255, 0.95);
+    border-right-color: rgba(215, 180, 255, 0.95);
 }

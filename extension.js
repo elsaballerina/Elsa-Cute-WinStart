@@ -139,6 +139,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
     }
 
     disable() {
+        this._restoreSystemMenus();
         this._removeSuperKeyOverride();
         this._restoreUbuntuDock();
 
@@ -457,6 +458,287 @@ export default class ElsaCuteWinStartExtension extends Extension {
         });
     }
 
+    _wrapResizable(menu, contentBox, defaultW, defaultH) {
+        const isTop = menu._arrowSide === St.Side.TOP;
+
+        const applySize = (w, h) => {
+            if (w <= 0 && h <= 0) {
+                contentBox.set_style(null);
+                return;
+            }
+            const useW = w > 0 ? w : defaultW;
+            const useH = h > 0 ? h : defaultH;
+            contentBox.set_style(`width: ${useW}px; height: ${useH}px;`);
+        };
+
+        const syncFromSettings = () => {
+            applySize(this._settings.get_int('menu-width'), this._settings.get_int('menu-height'));
+        };
+        syncFromSettings();
+
+        const outer = new St.BoxLayout({ x_expand: true, y_expand: true });
+        outer.layout_manager.orientation = Clutter.Orientation.VERTICAL;
+        const midRow = new St.BoxLayout({ x_expand: true, y_expand: true });
+        const edgeRow = new St.BoxLayout({ x_expand: true });
+
+        const edgeH = new St.Widget({
+            style_class: 'ecws-resize-edge-h',
+            reactive: true,
+            track_hover: true,
+            can_focus: false,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            height: 8,
+        });
+        const edgeV = new St.Widget({
+            style_class: 'ecws-resize-edge-v',
+            reactive: true,
+            track_hover: true,
+            can_focus: false,
+            x_expand: false,
+            y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
+            width: 10,
+        });
+        const corner = new St.Widget({
+            style_class: 'ecws-resize-corner',
+            reactive: true,
+            track_hover: true,
+            can_focus: false,
+            width: 12,
+            height: 8,
+        });
+
+        edgeRow.add_child(edgeH);
+        edgeRow.add_child(corner);
+
+        contentBox.x_expand = true;
+        contentBox.y_expand = true;
+        midRow.add_child(contentBox);
+        midRow.add_child(edgeV);
+
+        if (isTop) {
+            outer.add_child(midRow);
+            outer.add_child(edgeRow);
+        } else {
+            outer.add_child(edgeRow);
+            outer.add_child(midRow);
+        }
+
+        const cursorNames = {
+            NS: ['NS_RESIZE', 'N_RESIZE', 'NORTH_SOUTH'],
+            EW: ['EW_RESIZE', 'E_RESIZE', 'EAST_WEST'],
+            NESW: ['NESW_RESIZE', 'NE_RESIZE', 'NORTH_EAST_SOUTH_WEST'],
+            NWSE: ['NWSE_RESIZE', 'SE_RESIZE', 'NORTH_WEST_SOUTH_EAST'],
+        };
+
+        const applyActorCursor = (actor, kind) => {
+            if (typeof actor.set_cursor_type === 'function' && Clutter.CursorType) {
+                for (const n of (cursorNames[kind] || [])) {
+                    if (Clutter.CursorType[n] !== undefined) {
+                        try {
+                            actor.set_cursor_type(Clutter.CursorType[n]);
+                            return;
+                        } catch (_e) {}
+                    }
+                }
+            }
+        };
+
+        let pollId = 0;
+        let releaseGuardId = 0;
+        let activeHandle = null;
+        let curW = 0;
+        let curH = 0;
+        let moved = false;
+
+        const stopDrag = (save) => {
+            if (pollId) {
+                GLib.Source.remove(pollId);
+                pollId = 0;
+            }
+            if (releaseGuardId) {
+                global.stage.disconnect(releaseGuardId);
+                releaseGuardId = 0;
+            }
+            if (activeHandle) {
+                activeHandle.remove_style_class_name('dragging');
+                activeHandle = null;
+            }
+            if (save && moved && curW > 0 && curH > 0) {
+                this._settings.set_int('menu-width', curW);
+                this._settings.set_int('menu-height', curH);
+            }
+            moved = false;
+        };
+
+        const attachHandle = (handle, resizeX, resizeY, cursorKind) => {
+            applyActorCursor(handle, cursorKind);
+
+            let lastClickUs = 0;
+            handle.connect('button-press-event', (_actor, event) => {
+                if (event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
+                stopDrag(false);
+
+                const nowUs = GLib.get_monotonic_time();
+                if (nowUs - lastClickUs < 350000) {
+                    lastClickUs = 0;
+                    this._settings.set_int('menu-width', 0);
+                    this._settings.set_int('menu-height', 0);
+                    applySize(0, 0);
+                    return Clutter.EVENT_STOP;
+                }
+                lastClickUs = nowUs;
+
+                const [startX, startY] = global.get_pointer();
+                const startW = Math.round(contentBox.width) || defaultW;
+                const startH = Math.round(contentBox.height) || defaultH;
+                const mon = Main.layoutManager.findMonitorForActor(menu.actor) || Main.layoutManager.primaryMonitor;
+                const maxW = Math.max(540, (mon ? mon.width : 1280) - 48);
+                const maxH = Math.max(460, (mon ? mon.height : 800) - 96);
+                const dirY = isTop ? 1 : -1;
+
+                curW = startW;
+                curH = startH;
+                moved = false;
+                activeHandle = handle;
+                handle.add_style_class_name('dragging');
+
+                // Prevent releasing outside the menu from closing it mid-drag
+                releaseGuardId = global.stage.connect('captured-event', (_stage, ev) => {
+                    if (ev.type() === Clutter.EventType.BUTTON_RELEASE) {
+                        stopDrag(true);
+                        return Clutter.EVENT_STOP;
+                    }
+                    return Clutter.EVENT_PROPAGATE;
+                });
+
+                // Poll Mutter pointer directly so PopupMenu's grab cannot block dragging
+                pollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
+                    const [cx, cy, mods] = global.get_pointer();
+                    const leftHeld = (mods & Clutter.ModifierType.BUTTON1_MASK) !== 0;
+                    const dx = cx - startX;
+                    const dy = cy - startY;
+
+                    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) moved = true;
+                    if (resizeX) curW = Math.max(440, Math.min(maxW, Math.round(startW + dx)));
+                    if (resizeY) curH = Math.max(360, Math.min(maxH, Math.round(startH + dy * dirY)));
+                    applySize(curW, curH);
+
+                    if (!leftHeld) {
+                        stopDrag(true);
+                        return GLib.SOURCE_REMOVE;
+                    }
+                    return GLib.SOURCE_CONTINUE;
+                });
+
+                return Clutter.EVENT_STOP;
+            });
+        };
+
+        attachHandle(edgeH, false, true, 'NS');
+        attachHandle(edgeV, true, false, 'EW');
+        attachHandle(corner, true, true, isTop ? 'NWSE' : 'NESW');
+
+        const subW = this._settings.connect('changed::menu-width', () => {
+            if (!pollId) syncFromSettings();
+        });
+        const subH = this._settings.connect('changed::menu-height', () => {
+            if (!pollId) syncFromSettings();
+        });
+
+        menu.connect('open-state-changed', (_m, isOpen) => {
+            if (!isOpen) stopDrag(false);
+        });
+        outer.connect('destroy', () => {
+            stopDrag(false);
+            if (this._settings) {
+                this._settings.disconnect(subW);
+                this._settings.disconnect(subH);
+            }
+        });
+
+        return outer;
+    }
+
+    _toggleAnchoredSystemMenu(indicator, anchorBtn) {
+        const menu = indicator?.menu;
+        if (!menu) return;
+
+        const panelActor = anchorBtn.get_parent() || anchorBtn;
+        const mon = Main.layoutManager.findMonitorForActor(panelActor) || Main.layoutManager.primaryMonitor;
+        const [, panelY] = panelActor.get_transformed_position();
+        const side = (mon && (panelY - mon.y) < (mon.height / 2)) ? St.Side.TOP : St.Side.BOTTOM;
+
+        if (!this._savedSystemMenus)
+            this._savedSystemMenus = new Map();
+
+        if (!this._savedSystemMenus.has(menu)) {
+            const bp = menu._boxPointer;
+            this._savedSystemMenus.set(menu, {
+                sourceActor: menu.sourceActor,
+                arrowAlignment: menu._arrowAlignment,
+                bpArrowAlignment: bp ? bp._arrowAlignment : 0.5,
+                bpSourceAlignment: bp ? bp._sourceAlignment : 0.5,
+                userArrowSide: bp ? bp._userArrowSide : St.Side.TOP,
+            });
+        }
+
+        for (const other of [Main.panel?.statusArea?.quickSettings?.menu, Main.panel?.statusArea?.dateMenu?.menu]) {
+            if (other && other !== menu && other.isOpen)
+                other.close(false);
+        }
+
+        if (menu.isOpen && menu._ecwsLastBtn === anchorBtn) {
+            menu.close(true);
+            return;
+        }
+
+        if (menu.isOpen)
+            menu.close(false);
+
+        menu._ecwsLastBtn = anchorBtn;
+        menu.sourceActor = panelActor;
+        menu._arrowAlignment = 1.0;
+
+        if (menu._boxPointer) {
+            menu._boxPointer._userArrowSide = side;
+            menu._boxPointer._arrowSide = side;
+            menu._boxPointer._arrowAlignment = 1.0;
+            if (typeof menu._boxPointer.setSourceAlignment === 'function')
+                menu._boxPointer.setSourceAlignment(1.0);
+            else
+                menu._boxPointer._sourceAlignment = 1.0;
+            menu._boxPointer.setPosition(panelActor, 1.0);
+        }
+
+        menu.open(true);
+    }
+
+    _restoreSystemMenus() {
+        if (!this._savedSystemMenus) return;
+        for (const [menu, orig] of this._savedSystemMenus.entries()) {
+            try {
+                if (menu.isOpen) menu.close(false);
+                delete menu._ecwsLastBtn;
+                menu.sourceActor = orig.sourceActor;
+                menu._arrowAlignment = orig.arrowAlignment;
+                if (menu._boxPointer) {
+                    menu._boxPointer._userArrowSide = orig.userArrowSide;
+                    menu._boxPointer._arrowSide = orig.userArrowSide;
+                    menu._boxPointer._arrowAlignment = orig.bpArrowAlignment;
+                    if (typeof menu._boxPointer.setSourceAlignment === 'function')
+                        menu._boxPointer.setSourceAlignment(orig.bpSourceAlignment);
+                    else
+                        menu._boxPointer._sourceAlignment = orig.bpSourceAlignment;
+                    if (orig.sourceActor)
+                        menu._boxPointer.setPosition(orig.sourceActor, orig.arrowAlignment);
+                }
+            } catch (_e) {}
+        }
+        this._savedSystemMenus.clear();
+    }
+
     _makeAppButton(appInfo, menu, isPinned, onPinChanged) {
         const name = appInfo.get_display_name() || appInfo.get_name() || '';
         const appId = appInfo.get_id();
@@ -548,11 +830,12 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
     _populateWin7Menu(rootItem, menu, position) {
         const shellBox = new St.BoxLayout({ style_class: 'ecws-win7-shell' });
-        rootItem.add_child(shellBox);
+        rootItem.add_child(this._wrapResizable(menu, shellBox, 540, 490));
 
         // --- LEFT COLUMN: PINNED / ALL PROGRAMS + SEARCH ---
         const leftCol = new St.BoxLayout({
             style_class: 'ecws-win7-left',
+            x_expand: true,
             orientation: Clutter.Orientation.VERTICAL,
             y_expand: true,
         });
@@ -815,7 +1098,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
             style_class: 'ecws-start-menu-box',
             orientation: Clutter.Orientation.VERTICAL,
         });
-        rootItem.add_child(mainBox);
+        rootItem.add_child(this._wrapResizable(menu, mainBox, 520, 460));
 
         const searchEntry = new St.Entry({
             style_class: 'ecws-search-entry',
@@ -1100,9 +1383,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 trayBtn.set_child(trayBox);
 
                 trayBtn.connect('clicked', () => {
-                    if (Main.panel?.statusArea?.quickSettings) {
-                        Main.panel.statusArea.quickSettings.menu.toggle();
-                    }
+                    this._toggleAnchoredSystemMenu(Main.panel?.statusArea?.quickSettings, trayBtn);
                 });
                 container.add_child(trayBtn);
             }
@@ -1121,9 +1402,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 });
                 clockBtn.set_child(clockLabel);
                 clockBtn.connect('clicked', () => {
-                    if (Main.panel?.statusArea?.dateMenu) {
-                        Main.panel.statusArea.dateMenu.menu.toggle();
-                    }
+                    this._toggleAnchoredSystemMenu(Main.panel?.statusArea?.dateMenu, clockBtn);
                 });
                 container.add_child(clockBtn);
             }

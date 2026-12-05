@@ -119,5 +119,13 @@
       <default>300</default>
       <summary>Saved GNOME Idle Delay Before Disabling Screen Blank</summary>
     </key>
+    <key name="menu-width" type="i">
+      <default>0</default>
+      <summary>Custom Start Menu Width (0 = default)</summary>
+    </key>
+    <key name="menu-height" type="i">
+      <default>0</default>
+      <summary>Custom Start Menu Height (0 = default)</summary>
+    </key>
   </schema>
 </schemalist>
