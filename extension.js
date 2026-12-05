@@ -462,13 +462,10 @@ export default class ElsaCuteWinStartExtension extends Extension {
         const isTop = menu._arrowSide === St.Side.TOP;
 
         const applySize = (w, h) => {
-            if (w <= 0 && h <= 0) {
-                contentBox.set_style(null);
-                return;
-            }
-            const useW = w > 0 ? w : defaultW;
-            const useH = h > 0 ? h : defaultH;
-            contentBox.set_style(`width: ${useW}px; height: ${useH}px;`);
+            const parts = [];
+            if (w > 0) parts.push(`width: ${w}px;`);
+            if (h > 0) parts.push(`height: ${h}px;`);
+            contentBox.set_style(parts.length ? parts.join(' ') : null);
         };
 
         const syncFromSettings = () => {
@@ -565,9 +562,9 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 activeHandle.remove_style_class_name('dragging');
                 activeHandle = null;
             }
-            if (save && moved && curW > 0 && curH > 0) {
-                this._settings.set_int('menu-width', curW);
-                this._settings.set_int('menu-height', curH);
+            if (save && moved) {
+                if (curW > 0) this._settings.set_int('menu-width', curW);
+                if (curH > 0) this._settings.set_int('menu-height', curH);
             }
             moved = false;
         };
@@ -590,21 +587,33 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 }
                 lastClickUs = nowUs;
 
+                const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor || 1;
                 const [startX, startY] = global.get_pointer();
-                const startW = Math.round(contentBox.width) || defaultW;
-                const startH = Math.round(contentBox.height) || defaultH;
+                const savedW = this._settings.get_int('menu-width');
+                const savedH = this._settings.get_int('menu-height');
+                let rawW = contentBox.width;
+                let rawH = contentBox.height;
+                try {
+                    const cBox = contentBox.get_theme_node().get_content_box(contentBox.get_allocation_box());
+                    if (cBox.get_width() > 0) rawW = cBox.get_width();
+                    if (cBox.get_height() > 0) rawH = cBox.get_height();
+                } catch (_e) {}
+                const startW = Math.round(rawW / scale) || savedW || defaultW;
+                const startH = Math.round(rawH / scale) || savedH || defaultH;
+
                 const mon = Main.layoutManager.findMonitorForActor(menu.actor) || Main.layoutManager.primaryMonitor;
-                const maxW = Math.max(540, (mon ? mon.width : 1280) - 48);
-                const maxH = Math.max(460, (mon ? mon.height : 800) - 96);
+                const maxW = Math.max(startW, Math.round(((mon ? mon.width : 1280) - 48) / scale));
+                const maxH = Math.max(startH, Math.round(((mon ? mon.height : 800) - 96) / scale));
+                const minW = Math.min(360, startW);
+                const minH = Math.min(300, startH);
                 const dirY = isTop ? 1 : -1;
 
-                curW = startW;
-                curH = startH;
+                curW = savedW;
+                curH = savedH;
                 moved = false;
                 activeHandle = handle;
                 handle.add_style_class_name('dragging');
 
-                // Prevent releasing outside the menu from closing it mid-drag
                 releaseGuardId = global.stage.connect('captured-event', (_stage, ev) => {
                     if (ev.type() === Clutter.EventType.BUTTON_RELEASE) {
                         stopDrag(true);
@@ -613,17 +622,20 @@ export default class ElsaCuteWinStartExtension extends Extension {
                     return Clutter.EVENT_PROPAGATE;
                 });
 
-                // Poll Mutter pointer directly so PopupMenu's grab cannot block dragging
                 pollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
                     const [cx, cy, mods] = global.get_pointer();
                     const leftHeld = (mods & Clutter.ModifierType.BUTTON1_MASK) !== 0;
-                    const dx = cx - startX;
-                    const dy = cy - startY;
+                    const dx = (cx - startX) / scale;
+                    const dy = (cy - startY) / scale;
 
-                    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) moved = true;
-                    if (resizeX) curW = Math.max(440, Math.min(maxW, Math.round(startW + dx)));
-                    if (resizeY) curH = Math.max(360, Math.min(maxH, Math.round(startH + dy * dirY)));
-                    applySize(curW, curH);
+                    if (!moved && (Math.abs(dx) > 2 || Math.abs(dy) > 2))
+                        moved = true;
+
+                    if (moved) {
+                        if (resizeX) curW = Math.max(minW, Math.min(maxW, Math.round(startW + dx)));
+                        if (resizeY) curH = Math.max(minH, Math.min(maxH, Math.round(startH + dy * dirY)));
+                        applySize(curW, curH);
+                    }
 
                     if (!leftHeld) {
                         stopDrag(true);
