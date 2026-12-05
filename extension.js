@@ -311,6 +311,14 @@ export default class ElsaCuteWinStartExtension extends Extension {
     }
 
     _toggleActiveStartMenu() {
+        if (this._settings.get_string('super-key-action') === 'overview') {
+            for (const p of this._panels || []) {
+                if (p.startMenu && p.startMenu.isOpen) p.startMenu.close(true);
+                if (p.rightMenu) p.rightMenu.close();
+            }
+            Main.overview.toggle();
+            return;
+        }
         const currentMon = global.display.get_current_monitor();
         let target = this._panels.find(p => p.monitorIndex === currentMon && p.startMenu);
         if (!target) target = this._panels.find(p => p.startMenu);
@@ -1155,19 +1163,77 @@ export default class ElsaCuteWinStartExtension extends Extension {
         };
 
         const home = GLib.get_home_dir();
-        addPlace('Home', 'user-home-symbolic', () => openDirectory(home));
-        addPlace('Documents', 'folder-documents-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || home));
-        addPlace('Downloads', 'folder-download-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || home));
-        addPlace('Recent Files', 'document-open-recent-symbolic', () => openUri('recent:///'));
+        const sidebarCatalog = {
+            'home': () => addPlace('Home', 'user-home-symbolic', () => openDirectory(home)),
+            'documents': () => addPlace('Documents', 'folder-documents-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || home)),
+            'downloads': () => addPlace('Downloads', 'folder-download-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || home)),
+            'recent': () => addPlace('Recent Files', 'document-open-recent-symbolic', () => openUri('recent:///')),
+            'sep': () => rightCol.add_child(new St.Widget({ style_class: 'ecws-places-sep' })),
+            'sysmon': () => addPlace('System Monitor', 'utilities-system-monitor-symbolic', () => runFirstAvailable(['gnome-system-monitor', 'missioncenter', 'resources'])),
+            'software': () => addPlace('Software', 'system-software-install-symbolic', () => runFirstAvailable(['gnome-software', 'bazaar', 'snap-store'])),
+            'settings': () => addPlace('System Settings', 'emblem-system-symbolic', () => runFirstAvailable(['gnome-control-center'])),
+            'terminal': () => addPlace('Terminal', 'utilities-terminal-symbolic', () => runFirstAvailable(['ptyxis', 'gnome-terminal', 'kgx', 'x-terminal-emulator'])),
+            'quickrun': () => addPlace('Quick Run...', 'system-run-symbolic', () => Main.openRunDialog()),
+            'winstart-settings': () => addPlace('WinStart Settings', 'preferences-desktop-symbolic', () => this.openPreferences()),
+        };
+        const defaultSidebar = Object.keys(sidebarCatalog).map(id => ({ id, visible: true }));
+        let sidebarItems = defaultSidebar;
+        try {
+            const parsed = JSON.parse(this._settings.get_string('sidebar-items'));
+            if (Array.isArray(parsed) && parsed.length > 0)
+                sidebarItems = parsed;
+        } catch (_e) {
+            sidebarItems = defaultSidebar;
+        }
+        const addCustomPlace = entry => {
+            const btn = new St.Button({
+                style_class: 'ecws-place-item',
+                reactive: true,
+                track_hover: true,
+                x_expand: true,
+                x_align: Clutter.ActorAlign.FILL,
+            });
+            const row = new St.BoxLayout({ style: 'spacing: 8px;', x_expand: true, x_align: Clutter.ActorAlign.START });
+            const iconVal = (entry.icon || 'application-x-executable-symbolic').trim();
+            if (/^[a-z0-9-]+$/i.test(iconVal)) {
+                row.add_child(new St.Icon({ icon_name: iconVal, icon_size: 18 }));
+            } else {
+                row.add_child(new St.Label({
+                    text: iconVal,
+                    style: 'font-size: 14px; min-width: 18px;',
+                    y_align: Clutter.ActorAlign.CENTER,
+                }));
+            }
+            row.add_child(new St.Label({ text: entry.label || 'Shortcut', y_align: Clutter.ActorAlign.CENTER }));
+            btn.set_child(row);
+            btn.connect('clicked', () => {
+                menu.close();
+                const rawCmd = (entry.command || '').trim();
+                if (!rawCmd) return;
+                if (/^(https?|file):\/\//i.test(rawCmd)) {
+                    openUri(rawCmd);
+                    return;
+                }
+                const expanded = rawCmd.startsWith('~/') ? `${home}/${rawCmd.slice(2)}` : rawCmd;
+                if (expanded.startsWith('/') && GLib.file_test(expanded, GLib.FileTest.IS_DIR)) {
+                    openDirectory(expanded);
+                    return;
+                }
+                runCommand(rawCmd);
+            });
+            rightCol.add_child(btn);
+        };
 
-        rightCol.add_child(new St.Widget({ style_class: 'ecws-places-sep' }));
-
-        addPlace('System Monitor', 'utilities-system-monitor-symbolic', () => runFirstAvailable(['gnome-system-monitor', 'missioncenter', 'resources']));
-        addPlace('Software', 'system-software-install-symbolic', () => runFirstAvailable(['gnome-software', 'bazaar', 'snap-store']));
-        addPlace('System Settings', 'emblem-system-symbolic', () => runFirstAvailable(['gnome-control-center']));
-        addPlace('Terminal', 'utilities-terminal-symbolic', () => runFirstAvailable(['ptyxis', 'gnome-terminal', 'kgx', 'x-terminal-emulator']));
-        addPlace('Quick Run...', 'system-run-symbolic', () => Main.openRunDialog());
-        addPlace('WinStart Settings', 'preferences-desktop-symbolic', () => this.openPreferences());
+        for (const entry of sidebarItems) {
+            if (!entry || entry.visible === false) continue;
+            if (entry.type === 'divider' || entry.id === 'sep' || (entry.id && entry.id.startsWith('sep-'))) {
+                rightCol.add_child(new St.Widget({ style_class: 'ecws-places-sep' }));
+            } else if (entry.type === 'custom') {
+                addCustomPlace(entry);
+            } else if (sidebarCatalog[entry.id]) {
+                sidebarCatalog[entry.id]();
+            }
+        }
 
         // Spacer pushes Power Bar cleanly to the bottom
         rightCol.add_child(new St.Widget({ y_expand: true }));
@@ -1209,6 +1275,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
             addPower('system-shutdown-symbolic', '⏻ Shutdown', () => runCommand('gnome-session-quit --power-off'));
             addPower('system-reboot-symbolic', '🔄 Reboot', () => runCommand('gnome-session-quit --reboot'));
+            addPower('weather-clear-night-symbolic', '💤 Suspend', () => runCommand('systemctl suspend'));
             addPower('system-lock-screen-symbolic', '🔒 Lock', () => {
                 if (Main.screenShield) Main.screenShield.lock(true);
                 else runCommand('loginctl lock-session');
@@ -1492,7 +1559,14 @@ export default class ElsaCuteWinStartExtension extends Extension {
                     }
                     if (button === 1) {
                         rightMenu.close();
-                        startMenu.toggle();
+                        const isShift = (event.get_state() & Clutter.ModifierType.SHIFT_MASK) !== 0;
+                        const action = this._settings.get_string(isShift ? 'start-shift-click-action' : 'start-click-action');
+                        if (action === 'overview') {
+                            if (startMenu.isOpen) startMenu.close(true);
+                            Main.overview.toggle();
+                        } else {
+                            startMenu.toggle();
+                        }
                         return Clutter.EVENT_STOP;
                     }
                     return Clutter.EVENT_PROPAGATE;
@@ -1647,6 +1721,15 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
                     btn.set_child(box);
 
+                    btn.connect('button-press-event', (_actor, event) => {
+                        if (event.get_button() === 2 && this._settings.get_boolean('middle-click-close')) {
+                            const targetWin = groupWins[0];
+                            if (targetWin) targetWin.delete(global.get_current_time());
+                            return Clutter.EVENT_STOP;
+                        }
+                        return Clutter.EVENT_PROPAGATE;
+                    });
+
                     if (groupWins.length === 1) {
                         btn.connect('clicked', () => this._activateOrMinimizeWindow(groupWins[0]));
                     } else {
@@ -1703,7 +1786,11 @@ export default class ElsaCuteWinStartExtension extends Extension {
     }
 
     _formatTime() {
-        return GLib.DateTime.new_now_local().format('%H:%M');
+        const use24h = this._settings.get_boolean('clock-24h');
+        const showDate = this._settings.get_boolean('clock-show-date');
+        const timeFmt = use24h ? '%H:%M' : '%I:%M %p';
+        const fmt = showDate ? `%a %b %e  ${timeFmt}` : timeFmt;
+        return GLib.DateTime.new_now_local().format(fmt);
     }
 
     _startClock() {
