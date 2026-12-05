@@ -79,7 +79,26 @@ function openDirectory(path) {
 }
 
 export default class ElsaCuteWinStartExtension extends Extension {
+    _skipStartupOverview() {
+        if (!Main.layoutManager._startingUp)
+            return;
+
+        if (this._startupCompleteId) {
+            Main.layoutManager.disconnect(this._startupCompleteId);
+            this._startupCompleteId = 0;
+        }
+
+        this._startupCompleteId = Main.layoutManager.connect('startup-complete', () => {
+            if (this._startupCompleteId) {
+                Main.layoutManager.disconnect(this._startupCompleteId);
+                this._startupCompleteId = 0;
+            }
+            Main.overview.hide();
+        });
+    }
+
     enable() {
+        this._skipStartupOverview();
         this._settings = this.getSettings();
         this._distro = detectDistro();
         this._panels = [];
@@ -139,6 +158,10 @@ export default class ElsaCuteWinStartExtension extends Extension {
     }
 
     disable() {
+        if (this._startupCompleteId) {
+            Main.layoutManager.disconnect(this._startupCompleteId);
+            this._startupCompleteId = 0;
+        }
         this._restoreSystemMenus();
         this._removeSuperKeyOverride();
         this._restoreUbuntuDock();
@@ -234,12 +257,49 @@ export default class ElsaCuteWinStartExtension extends Extension {
             this._overlayKeyBlocked = true;
         }
 
+        if (Main.wm?.allowKeybinding) {
+            Main.wm.allowKeybinding(
+                'overlay-key',
+                Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP
+            );
+        }
+
         this._customOverlayKeyId = global.display.connect('overlay-key', () => {
+            const now = GLib.get_monotonic_time();
+            const openMenus = (this._panels || [])
+                .map(p => p.startMenu)
+                .filter(m => m && (m.isOpen || m.actor.visible));
+
+            if (openMenus.length > 0) {
+                this._lastMenuClosedAt = now;
+                for (const m of openMenus) {
+                    if (m.isOpen) m.close(true);
+                    else m.actor.hide();
+                }
+                return;
+            }
+
+            if (this._lastMenuClosedAt && (now - this._lastMenuClosedAt) < 400000) {
+                this._lastMenuClosedAt = 0;
+                return;
+            }
+
             this._toggleActiveStartMenu();
         });
     }
 
     _removeSuperKeyOverride() {
+        if (Main.wm?.allowKeybinding) {
+            Main.wm.allowKeybinding(
+                'overlay-key',
+                Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW
+            );
+        }
+        if (this._superStageCaptureId) {
+            global.stage.disconnect(this._superStageCaptureId);
+            this._superStageCaptureId = 0;
+        }
+        this._superPressedWhileOpen = false;
         if (this._customOverlayKeyId) {
             global.display.disconnect(this._customOverlayKeyId);
             this._customOverlayKeyId = 0;
@@ -260,11 +320,13 @@ export default class ElsaCuteWinStartExtension extends Extension {
             return;
         }
 
+        const anyOpen = this._panels.some(p => p.startMenu && p.startMenu.isOpen);
         for (const p of this._panels) {
-            if (p !== target && p.startMenu) p.startMenu.close();
+            if (p.startMenu && p.startMenu.isOpen) p.startMenu.close(true);
             if (p.rightMenu) p.rightMenu.close();
         }
-        target.startMenu.toggle();
+        if (!anyOpen)
+            target.startMenu.open(true);
     }
 
     _connectSignal(obj, signal, callback) {
@@ -659,10 +721,20 @@ export default class ElsaCuteWinStartExtension extends Extension {
             if (!pollId) syncFromSettings();
         });
 
+        if (!this._openStartMenus)
+            this._openStartMenus = new Set();
+
         menu.connect('open-state-changed', (_m, isOpen) => {
-            if (!isOpen) stopDrag(false);
+            if (isOpen) {
+                this._openStartMenus.add(menu);
+            } else {
+                this._openStartMenus.delete(menu);
+                stopDrag(false);
+            }
         });
         outer.connect('destroy', () => {
+            if (this._openStartMenus)
+                this._openStartMenus.delete(menu);
             stopDrag(false);
             if (this._settings) {
                 this._settings.disconnect(subW);
@@ -823,6 +895,10 @@ export default class ElsaCuteWinStartExtension extends Extension {
         menu.box.set_style(`background-color: rgba(${themeDef.menuRgb}, ${alpha});`);
         Main.uiGroup.add_child(menu.actor);
         menu.actor.hide();
+        menu.connect('open-state-changed', (_m, isOpen) => {
+            if (!isOpen)
+                this._lastMenuClosedAt = GLib.get_monotonic_time();
+        });
 
         const rootItem = new PopupMenu.PopupBaseMenuItem({
             reactive: false,
