@@ -132,6 +132,21 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
             'floating-borders',
             'Highlight the Start Menu and taskbar edge with a soft accent outline'
         );
+        bindSwitch(
+            themeGroup,
+            'Show Vertical Distro Caption',
+            'show-distro-banner',
+            'Display a vertical Linux distro banner along the Start Menu edge'
+        );
+        const bannerTextRow = new Adw.EntryRow({
+            title: 'Custom Vertical Banner Text (5-6 words, blank = auto-detect)',
+            text: settings.get_string('distro-banner-text'),
+        });
+        bannerTextRow.connect('changed', () => {
+            settings.set_string('distro-banner-text', bannerTextRow.text);
+        });
+        settings.bind('show-distro-banner', bannerTextRow, 'sensitive', Gio.SettingsBindFlags.GET);
+        themeGroup.add(bannerTextRow);
 
         const sizeGroup = new Adw.PreferencesGroup({ title: 'Sizing & Desktop Integration' });
         appearancePage.add(sizeGroup);

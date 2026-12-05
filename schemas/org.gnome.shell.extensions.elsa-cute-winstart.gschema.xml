@@ -139,5 +139,13 @@
       <default>false</default>
       <summary>Luminous Floating Border Accent</summary>
     </key>
+    <key name="show-distro-banner" type="b">
+      <default>true</default>
+      <summary>Show Vertical Distro Banner in Start Menu</summary>
+    </key>
+    <key name="distro-banner-text" type="s">
+      <default>''</default>
+      <summary>Custom Vertical Banner Text (Empty = Auto-Detect Distro)</summary>
+    </key>
   </schema>
 </schemalist>

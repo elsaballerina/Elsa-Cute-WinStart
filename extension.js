@@ -926,6 +926,44 @@ export default class ElsaCuteWinStartExtension extends Extension {
         const shellBox = new St.BoxLayout({ style_class: 'ecws-win7-shell' });
         rootItem.add_child(this._wrapResizable(menu, shellBox, 540, 490));
 
+        // --- VERTICAL DISTRO BANNER ---
+        if (this._settings.get_boolean('show-distro-banner')) {
+            const customText = (this._settings.get_string('distro-banner-text') || '').trim();
+            const distroPretty = (this._distro?.pretty || 'Linux').split('(')[0].trim();
+            const bannerText = customText || distroPretty;
+
+            const banner = new St.DrawingArea({
+                style_class: 'ecws-distro-banner',
+                width: 34,
+                y_expand: true,
+            });
+            banner.connect('repaint', area => {
+                const cr = area.get_context();
+                const [w, h] = area.get_surface_size();
+                const fg = area.get_theme_node().get_foreground_color();
+                cr.save();
+                cr.setSourceRGBA(fg.red / 255, fg.green / 255, fg.blue / 255, 0.16);
+                cr.rectangle(w - 1, 0, 1, h);
+                cr.fill();
+
+                cr.selectFontFace('Sans', 0, 1);
+                let fontSize = 15;
+                cr.setFontSize(fontSize);
+                const maxLen = Math.max(80, h - 16);
+                while (fontSize > 11 && cr.textExtents(bannerText).width > maxLen) {
+                    fontSize -= 0.5;
+                    cr.setFontSize(fontSize);
+                }
+                cr.setSourceRGBA(fg.red / 255, fg.green / 255, fg.blue / 255, 0.92);
+                cr.translate(w / 2 + Math.round(fontSize * 0.36), h - 8);
+                cr.rotate(-Math.PI / 2);
+                cr.showText(bannerText);
+                cr.restore();
+                cr.$dispose();
+            });
+            shellBox.add_child(banner);
+        }
+
         // --- LEFT COLUMN: PINNED / ALL PROGRAMS + SEARCH ---
         const leftCol = new St.BoxLayout({
             style_class: 'ecws-win7-left',
@@ -1089,6 +1127,28 @@ export default class ElsaCuteWinStartExtension extends Extension {
             rightCol.add_child(userCard);
         }
 
+        const placesScroll = new St.ScrollView({
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            x_expand: true,
+            y_expand: true,
+        });
+        const placesBox = new St.BoxLayout({
+            style_class: 'ecws-places-list',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+        });
+        placesScroll.add_child(placesBox);
+        rightCol.add_child(placesScroll);
+
+        const openUri = uri => {
+            try {
+                Gio.AppInfo.launch_default_for_uri(uri, null);
+            } catch (_e) {
+                runCommand(`xdg-open ${uri}`);
+            }
+        };
+
         const addPlace = (label, iconName, callback) => {
             const btn = new St.Button({
                 style_class: 'ecws-place-item',
@@ -1105,25 +1165,25 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 menu.close();
                 callback();
             });
-            rightCol.add_child(btn);
+            placesBox.add_child(btn);
         };
 
         const home = GLib.get_home_dir();
         addPlace('Home', 'user-home-symbolic', () => openDirectory(home));
         addPlace('Documents', 'folder-documents-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || home));
         addPlace('Downloads', 'folder-download-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || home));
-        addPlace('Pictures', 'folder-pictures-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) || home));
-        addPlace('Music', 'folder-music-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) || home));
+        addPlace('Mounted Drives', 'drive-harddisk-symbolic', () => openUri('computer:///'));
+        addPlace('Recent Files', 'document-open-recent-symbolic', () => openUri('recent:///'));
+        addPlace('Network', 'network-workgroup-symbolic', () => openUri('network:///'));
 
-        rightCol.add_child(new St.Widget({ style_class: 'ecws-places-sep' }));
+        placesBox.add_child(new St.Widget({ style_class: 'ecws-places-sep' }));
 
+        addPlace('System Monitor', 'utilities-system-monitor-symbolic', () => runFirstAvailable(['gnome-system-monitor', 'missioncenter', 'resources']));
+        addPlace('Software', 'system-software-install-symbolic', () => runFirstAvailable(['gnome-software', 'bazaar', 'snap-store']));
         addPlace('System Settings', 'emblem-system-symbolic', () => runFirstAvailable(['gnome-control-center']));
         addPlace('Terminal', 'utilities-terminal-symbolic', () => runFirstAvailable(['ptyxis', 'gnome-terminal', 'kgx', 'x-terminal-emulator']));
-        addPlace('Software', 'system-software-install-symbolic', () => runFirstAvailable(['gnome-software', 'bazaar', 'snap-store']));
+        addPlace('Quick Run...', 'system-run-symbolic', () => Main.openRunDialog());
         addPlace('WinStart Settings', 'preferences-desktop-symbolic', () => this.openPreferences());
-
-        // Spacer pushes Power Bar cleanly to the bottom
-        rightCol.add_child(new St.Widget({ y_expand: true }));
 
         if (this._settings.get_boolean('show-power-bar')) {
             const powerTooltip = new St.Label({

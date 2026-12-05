@@ -41,6 +41,12 @@ export const THEMES = {
         menuRgb: '22, 12, 42',
         isGlossy: true,
     },
+    'neon-frost': {
+        label: '❄️ Neon Frost (Glossy)',
+        panelRgb: '14, 34, 48',
+        menuRgb: '12, 28, 42',
+        isGlossy: true,
+    },
     'flat-minimal': {
         label: '🖤 Flat Modern Minimal',
         panelRgb: '24, 26, 30',
