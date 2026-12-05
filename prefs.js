@@ -114,6 +114,25 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
             'Automatically respects GNOME Reduced Motion'
         );
 
+        bindSwitch(
+            themeGroup,
+            'Compact Start Menu Items',
+            'compact-menu-icons',
+            'Tighten app row spacing to fit more items in view'
+        );
+        bindSwitch(
+            themeGroup,
+            'Subtle Text Glow',
+            'enable-text-glow',
+            'Add a soft halo behind taskbar and menu text for readability'
+        );
+        bindSwitch(
+            themeGroup,
+            'Floating Border Accent',
+            'floating-borders',
+            'Highlight the Start Menu and taskbar edge with a soft accent outline'
+        );
+
         const sizeGroup = new Adw.PreferencesGroup({ title: 'Sizing & Desktop Integration' });
         appearancePage.add(sizeGroup);
 

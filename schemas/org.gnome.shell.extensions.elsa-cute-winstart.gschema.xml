@@ -127,5 +127,17 @@
       <default>0</default>
       <summary>Custom Start Menu Height (0 = default)</summary>
     </key>
+    <key name="compact-menu-icons" type="b">
+      <default>false</default>
+      <summary>Compact Start Menu Items</summary>
+    </key>
+    <key name="enable-text-glow" type="b">
+      <default>false</default>
+      <summary>Subtle Text Glow on Taskbar and Menu</summary>
+    </key>
+    <key name="floating-borders" type="b">
+      <default>false</default>
+      <summary>Luminous Floating Border Accent</summary>
+    </key>
   </schema>
 </schemalist>

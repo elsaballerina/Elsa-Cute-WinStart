@@ -892,6 +892,12 @@ export default class ElsaCuteWinStartExtension extends Extension {
         const menu = new PopupMenu.PopupMenu(startBtn, 0.0, side);
         menu.actor.add_style_class_name('ecws-menu-popup');
         menu.actor.add_style_class_name(`theme-${themeKey}`);
+        if (this._settings.get_boolean('compact-menu-icons'))
+            menu.actor.add_style_class_name('ecws-opt-compact');
+        if (this._settings.get_boolean('enable-text-glow'))
+            menu.actor.add_style_class_name('ecws-opt-glow');
+        if (this._settings.get_boolean('floating-borders'))
+            menu.actor.add_style_class_name('ecws-opt-floating');
         menu.box.set_style(`background-color: rgba(${themeDef.menuRgb}, ${alpha});`);
         Main.uiGroup.add_child(menu.actor);
         menu.actor.hide();
@@ -1383,7 +1389,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
             : '';
 
             const container = new St.BoxLayout({
-                style_class: `ecws-panel theme-${themeKey} style-${style}`,
+                style_class: `ecws-panel theme-${themeKey} style-${style}${this._settings.get_boolean('compact-menu-icons') ? ' ecws-opt-compact' : ''}${this._settings.get_boolean('enable-text-glow') ? ' ecws-opt-glow' : ''}${this._settings.get_boolean('floating-borders') ? ' ecws-opt-floating' : ''}`,
                 x: monitor.x,
                 y: yPos,
                 width: monitor.width,

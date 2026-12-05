@@ -23,6 +23,30 @@ export const THEMES = {
         menuRgb: '36, 22, 60',
         isGlossy: true,
     },
+    'smoky-glass': {
+        label: '🌫️ Smoky Dark Glass (Glossy)',
+        panelRgb: '20, 22, 26',
+        menuRgb: '18, 20, 24',
+        isGlossy: true,
+    },
+    'plum-velvet': {
+        label: '🍷 Plum Velvet (Translucent)',
+        panelRgb: '54, 18, 38',
+        menuRgb: '44, 14, 32',
+        isGlossy: true,
+    },
+    'midnight-violet': {
+        label: '🔮 Midnight Violet (Glossy)',
+        panelRgb: '28, 16, 52',
+        menuRgb: '22, 12, 42',
+        isGlossy: true,
+    },
+    'flat-minimal': {
+        label: '🖤 Flat Modern Minimal',
+        panelRgb: '24, 26, 30',
+        menuRgb: '22, 24, 28',
+        isGlossy: false,
+    },
     'dark': {
         label: 'Dark',
         panelRgb: '30, 32, 38',
