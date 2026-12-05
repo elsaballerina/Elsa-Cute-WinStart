@@ -1127,20 +1127,6 @@ export default class ElsaCuteWinStartExtension extends Extension {
             rightCol.add_child(userCard);
         }
 
-        const placesScroll = new St.ScrollView({
-            hscrollbar_policy: St.PolicyType.NEVER,
-            vscrollbar_policy: St.PolicyType.AUTOMATIC,
-            x_expand: true,
-            y_expand: true,
-        });
-        const placesBox = new St.BoxLayout({
-            style_class: 'ecws-places-list',
-            orientation: Clutter.Orientation.VERTICAL,
-            x_expand: true,
-        });
-        placesScroll.add_child(placesBox);
-        rightCol.add_child(placesScroll);
-
         const openUri = uri => {
             try {
                 Gio.AppInfo.launch_default_for_uri(uri, null);
@@ -1165,18 +1151,16 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 menu.close();
                 callback();
             });
-            placesBox.add_child(btn);
+            rightCol.add_child(btn);
         };
 
         const home = GLib.get_home_dir();
         addPlace('Home', 'user-home-symbolic', () => openDirectory(home));
         addPlace('Documents', 'folder-documents-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || home));
         addPlace('Downloads', 'folder-download-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || home));
-        addPlace('Mounted Drives', 'drive-harddisk-symbolic', () => openUri('computer:///'));
         addPlace('Recent Files', 'document-open-recent-symbolic', () => openUri('recent:///'));
-        addPlace('Network', 'network-workgroup-symbolic', () => openUri('network:///'));
 
-        placesBox.add_child(new St.Widget({ style_class: 'ecws-places-sep' }));
+        rightCol.add_child(new St.Widget({ style_class: 'ecws-places-sep' }));
 
         addPlace('System Monitor', 'utilities-system-monitor-symbolic', () => runFirstAvailable(['gnome-system-monitor', 'missioncenter', 'resources']));
         addPlace('Software', 'system-software-install-symbolic', () => runFirstAvailable(['gnome-software', 'bazaar', 'snap-store']));
@@ -1184,6 +1168,9 @@ export default class ElsaCuteWinStartExtension extends Extension {
         addPlace('Terminal', 'utilities-terminal-symbolic', () => runFirstAvailable(['ptyxis', 'gnome-terminal', 'kgx', 'x-terminal-emulator']));
         addPlace('Quick Run...', 'system-run-symbolic', () => Main.openRunDialog());
         addPlace('WinStart Settings', 'preferences-desktop-symbolic', () => this.openPreferences());
+
+        // Spacer pushes Power Bar cleanly to the bottom
+        rightCol.add_child(new St.Widget({ y_expand: true }));
 
         if (this._settings.get_boolean('show-power-bar')) {
             const powerTooltip = new St.Label({
