@@ -119,5 +119,61 @@
       <default>300</default>
       <summary>Saved GNOME Idle Delay Before Disabling Screen Blank</summary>
     </key>
+    <key name="menu-width" type="i">
+      <default>0</default>
+      <summary>Custom Start Menu Width (0 = default)</summary>
+    </key>
+    <key name="menu-height" type="i">
+      <default>0</default>
+      <summary>Custom Start Menu Height (0 = default)</summary>
+    </key>
+    <key name="compact-menu-icons" type="b">
+      <default>false</default>
+      <summary>Compact Start Menu Items</summary>
+    </key>
+    <key name="enable-text-glow" type="b">
+      <default>false</default>
+      <summary>Subtle Text Glow on Taskbar and Menu</summary>
+    </key>
+    <key name="floating-borders" type="b">
+      <default>false</default>
+      <summary>Luminous Floating Border Accent</summary>
+    </key>
+    <key name="show-distro-banner" type="b">
+      <default>true</default>
+      <summary>Show Vertical Distro Banner in Start Menu</summary>
+    </key>
+    <key name="distro-banner-text" type="s">
+      <default>''</default>
+      <summary>Custom Vertical Banner Text (Empty = Auto-Detect Distro)</summary>
+    </key>
+    <key name="sidebar-items" type="s">
+      <default>'[{"id":"home","visible":true},{"id":"documents","visible":true},{"id":"downloads","visible":true},{"id":"recent","visible":true},{"id":"sep","visible":true},{"id":"sysmon","visible":true},{"id":"software","visible":true},{"id":"settings","visible":true},{"id":"terminal","visible":true},{"id":"quickrun","visible":true},{"id":"winstart-settings","visible":true}]'</default>
+      <summary>Sidebar Items Order and Visibility JSON</summary>
+    </key>
+    <key name="start-click-action" type="s">
+      <default>'winstart'</default>
+      <summary>Left-Click Action on Start Button (winstart or overview)</summary>
+    </key>
+    <key name="start-shift-click-action" type="s">
+      <default>'overview'</default>
+      <summary>Shift+Click Action on Start Button (winstart or overview)</summary>
+    </key>
+    <key name="super-key-action" type="s">
+      <default>'winstart'</default>
+      <summary>Super Key Action When Override Is Enabled (winstart or overview)</summary>
+    </key>
+    <key name="clock-24h" type="b">
+      <default>true</default>
+      <summary>Use 24-Hour Clock Format</summary>
+    </key>
+    <key name="clock-show-date" type="b">
+      <default>false</default>
+      <summary>Show Date Next to Taskbar Clock</summary>
+    </key>
+    <key name="middle-click-close" type="b">
+      <default>true</default>
+      <summary>Middle-Click Taskbar Button to Close Window</summary>
+    </key>
   </schema>
 </schemalist>

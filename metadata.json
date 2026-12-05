@@ -2,8 +2,16 @@
   "uuid": "elsa-cute-winstart@elsaballerina.github.io",
   "name": "Elsa-Cute-WinStart",
   "description": "A cute, glossy, Open-Shell & Windows-inspired multi-monitor taskbar and Start menu for GNOME (Fedora, Ubuntu & Debian).",
-  "version": 2,
-  "shell-version": ["46", "47", "48", "49", "50", "51"],
+  "version": 3,
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
   "settings-schema": "org.gnome.shell.extensions.elsa-cute-winstart",
-  "url": "https://elsaballerina.github.io/"
+  "url": "https://elsaballerina.github.io/",
+  "version-name": "3.0"
 }

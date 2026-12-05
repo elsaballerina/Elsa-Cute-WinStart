@@ -10,7 +10,7 @@ function addCuteHeader(page) {
     const group = new Adw.PreferencesGroup();
     const label = new Gtk.Label({
         use_markup: true,
-        label: '<span size="x-large" weight="bold">🌸 Elsa-Cute-WinStart ✨ v2.0</span>',
+        label: '<span size="x-large" weight="bold">🌸 Elsa-Cute-WinStart ✨ v3.0</span>',
         halign: Gtk.Align.CENTER,
         margin_top: 4,
         margin_bottom: 4,
@@ -35,7 +35,7 @@ function addCuteFooter(page) {
 export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window.set_title('🌸 Elsa-Cute-WinStart ✨ v2.0');
+        window.set_title('🌸 Elsa-Cute-WinStart ✨ v3.0');
         window.set_default_size(680, 660);
 
         const bindSwitch = (group, title, key, subtitle = null) => {
@@ -114,6 +114,40 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
             'Automatically respects GNOME Reduced Motion'
         );
 
+        bindSwitch(
+            themeGroup,
+            'Compact Start Menu Items',
+            'compact-menu-icons',
+            'Tighten app row spacing to fit more items in view'
+        );
+        bindSwitch(
+            themeGroup,
+            'Subtle Text Glow',
+            'enable-text-glow',
+            'Add a soft halo behind taskbar and menu text for readability'
+        );
+        bindSwitch(
+            themeGroup,
+            'Floating Border Accent',
+            'floating-borders',
+            'Highlight the Start Menu and taskbar edge with a soft accent outline'
+        );
+        bindSwitch(
+            themeGroup,
+            'Show Vertical Distro Caption',
+            'show-distro-banner',
+            'Display a vertical Linux distro banner along the Start Menu edge'
+        );
+        const bannerTextRow = new Adw.EntryRow({
+            title: 'Custom Vertical Banner Text (5-6 words, blank = auto-detect)',
+            text: settings.get_string('distro-banner-text'),
+        });
+        bannerTextRow.connect('changed', () => {
+            settings.set_string('distro-banner-text', bannerTextRow.text);
+        });
+        settings.bind('show-distro-banner', bannerTextRow, 'sensitive', Gio.SettingsBindFlags.GET);
+        themeGroup.add(bannerTextRow);
+
         const sizeGroup = new Adw.PreferencesGroup({ title: 'Sizing & Desktop Integration' });
         appearancePage.add(sizeGroup);
 
@@ -160,6 +194,87 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
         window.add(tasksPage);
         addCuteHeader(tasksPage);
 
+        const menuSizeGroup = new Adw.PreferencesGroup({
+            title: '📐 Start Menu Size',
+            description: 'Adjust the Start Menu width and height to see more apps at once.',
+        });
+        tasksPage.add(menuSizeGroup);
+
+        let isResettingSize = false;
+
+        const savedW = settings.get_int('menu-width');
+        const savedH = settings.get_int('menu-height');
+
+        const widthRow = new Adw.ActionRow({
+            title: 'Menu Width',
+            subtitle: 'Widen the menu to give app names more breathing room',
+        });
+        const widthValLabel = new Gtk.Label({
+            label: savedW > 0 ? `${savedW}px` : 'Default',
+            width_chars: 7,
+            valign: Gtk.Align.CENTER,
+        });
+        const widthScale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 440, 1000, 10);
+        widthScale.set_size_request(180, -1);
+        widthScale.set_valign(Gtk.Align.CENTER);
+        widthScale.set_draw_value(false);
+        widthScale.set_value(savedW > 0 ? savedW : 540);
+        widthScale.connect('value-changed', () => {
+            if (isResettingSize) return;
+            const v = Math.round(widthScale.get_value());
+            widthValLabel.set_label(`${v}px`);
+            settings.set_int('menu-width', v);
+        });
+        widthRow.add_suffix(widthValLabel);
+        widthRow.add_suffix(widthScale);
+        menuSizeGroup.add(widthRow);
+
+        const heightRow = new Adw.ActionRow({
+            title: 'Menu Height',
+            subtitle: 'Make the menu taller to see more programs without scrolling',
+        });
+        const heightValLabel = new Gtk.Label({
+            label: savedH > 0 ? `${savedH}px` : 'Default',
+            width_chars: 7,
+            valign: Gtk.Align.CENTER,
+        });
+        const heightScale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 360, 920, 10);
+        heightScale.set_size_request(180, -1);
+        heightScale.set_valign(Gtk.Align.CENTER);
+        heightScale.set_draw_value(false);
+        heightScale.set_value(savedH > 0 ? savedH : 490);
+        heightScale.connect('value-changed', () => {
+            if (isResettingSize) return;
+            const v = Math.round(heightScale.get_value());
+            heightValLabel.set_label(`${v}px`);
+            settings.set_int('menu-height', v);
+        });
+        heightRow.add_suffix(heightValLabel);
+        heightRow.add_suffix(heightScale);
+        menuSizeGroup.add(heightRow);
+
+        const resetSizeRow = new Adw.ActionRow({
+            title: 'Reset Start Menu Size',
+            subtitle: 'Restore the Start Menu back to its default width and height',
+        });
+        const resetSizeBtn = new Gtk.Button({
+            label: '↺ Reset',
+            valign: Gtk.Align.CENTER,
+        });
+        resetSizeBtn.connect('clicked', () => {
+            isResettingSize = true;
+            settings.set_int('menu-width', 0);
+            settings.set_int('menu-height', 0);
+            widthScale.set_value(540);
+            heightScale.set_value(490);
+            widthValLabel.set_label('Default');
+            heightValLabel.set_label('Default');
+            isResettingSize = false;
+            window.add_toast(new Adw.Toast({ title: '✨ Start Menu size reset to default!', timeout: 3 }));
+        });
+        resetSizeRow.add_suffix(resetSizeBtn);
+        menuSizeGroup.add(resetSizeRow);
+
         const menuGroup = new Adw.PreferencesGroup({
             title: 'Open-Shell Start Menu',
             description: 'Right-click any app inside the Start Menu to Pin or Unpin it.',
@@ -175,6 +290,16 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
 
         bindSwitch(startGroup, 'Show Start Button', 'show-start-button');
         bindSwitch(startGroup, 'Open Start Menu with Super (Win) Key', 'override-super-key');
+
+        const shiftOverviewRow = new Adw.SwitchRow({
+            title: 'Shift + Click Opens GNOME Overview',
+            subtitle: 'Hold Shift while clicking the Start button to open GNOME Activities Overview',
+            active: settings.get_string('start-shift-click-action') === 'overview',
+        });
+        shiftOverviewRow.connect('notify::active', () => {
+            settings.set_string('start-shift-click-action', shiftOverviewRow.active ? 'overview' : 'winstart');
+        });
+        startGroup.add(shiftOverviewRow);
 
         const startLabelRow = new Adw.EntryRow({
             title: 'Start Button Text',
@@ -232,6 +357,9 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
         addCombo(taskGroup, 'Task Grouping Mode', TASK_MODES, 'task-mode');
         bindSwitch(taskGroup, 'Show System Tray (Sound, Network, Bluetooth, Power)', 'show-system-tray');
         bindSwitch(taskGroup, 'Show Clock', 'show-clock');
+        bindSwitch(taskGroup, '24-Hour Clock Format', 'clock-24h', 'Turn off for 12-hour AM/PM time');
+        bindSwitch(taskGroup, 'Show Date Next to Clock', 'clock-show-date', 'Display short weekday and date beside the time');
+        bindSwitch(taskGroup, 'Middle-Click Taskbar to Close Window', 'middle-click-close', 'Close an open app window by middle-clicking its taskbar button');
 
         addCuteFooter(tasksPage);
 
@@ -371,6 +499,7 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
             });
             monitorsPage.add(emptyGroup);
             addCuteFooter(monitorsPage);
+
             return;
         }
 
@@ -458,5 +587,378 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
         }
 
         addCuteFooter(monitorsPage);
+
+        // --- PAGE 4: CUSTOMIZE, CONTROLS & BACKUP (PHASE 5) ---
+        const customPage = new Adw.PreferencesPage({
+            title: 'Customize',
+            icon_name: 'preferences-other-symbolic',
+        });
+        window.add(customPage);
+        addCuteHeader(customPage);
+
+        // 1. Start Button & Super Key Controls
+        const controlsGroup = new Adw.PreferencesGroup({
+            title: 'Start Button & Super Key Behavior',
+            description: 'Choose whether each trigger opens the WinStart Menu or GNOME Activities Overview.',
+        });
+        customPage.add(controlsGroup);
+
+        const actionKeys = ['winstart', 'overview'];
+        const actionLabels = ['WinStart Menu', 'GNOME Activities Overview'];
+
+        const addActionCombo = (title, subtitle, key) => {
+            const row = new Adw.ComboRow({
+                title,
+                subtitle,
+                model: Gtk.StringList.new(actionLabels),
+            });
+            const cur = settings.get_string(key);
+            const idx = actionKeys.indexOf(cur);
+            row.set_selected(idx >= 0 ? idx : 0);
+            row.connect('notify::selected', () => {
+                settings.set_string(key, actionKeys[row.selected] || 'winstart');
+            });
+            controlsGroup.add(row);
+        };
+
+        addActionCombo('Start Button Left-Click', 'Default action when clicking the Start button', 'start-click-action');
+        addActionCombo('Super (Win) Key Action', 'Used when "Open Start Menu with Super (Win) Key" is enabled', 'super-key-action');
+
+        // 2. Sidebar Item Customizer
+        const sidebarGroup = new Adw.PreferencesGroup({
+            title: 'Right Sidebar Customizer',
+            description: 'Toggle visibility or reorder items in the WinStart right-hand sidebar.',
+        });
+        customPage.add(sidebarGroup);
+
+        const SIDEBAR_LABELS = {
+            'home': 'Home',
+            'documents': 'Documents',
+            'downloads': 'Downloads',
+            'recent': 'Recent Files',
+            'sep': '── Divider Line ──',
+            'sysmon': 'System Monitor',
+            'software': 'Software',
+            'settings': 'System Settings',
+            'terminal': 'Terminal',
+            'quickrun': 'Quick Run...',
+            'winstart-settings': 'WinStart Settings',
+        };
+        const DEFAULT_SIDEBAR = Object.keys(SIDEBAR_LABELS).map(id => ({ id, visible: true }));
+
+        const loadSidebarItems = () => {
+            try {
+                const parsed = JSON.parse(settings.get_string('sidebar-items'));
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                    return parsed.filter(x => x && (
+                        SIDEBAR_LABELS[x.id] ||
+                        x.type === 'divider' ||
+                        (x.id && x.id.startsWith('sep-')) ||
+                        x.type === 'custom'
+                    ));
+                }
+            } catch (_e) {}
+            return DEFAULT_SIDEBAR.map(x => ({ ...x }));
+        };
+
+        const ICON_PRESETS = [
+            { label: 'Use Emoji / Custom Icon Below', icon: '' },
+            { label: '📁 Folder (folder-symbolic)', icon: 'folder-symbolic' },
+            { label: '💻 Terminal (utilities-terminal-symbolic)', icon: 'utilities-terminal-symbolic' },
+            { label: '🌐 Web Browser (web-browser-symbolic)', icon: 'web-browser-symbolic' },
+            { label: '⭐ Star / Favorite (starred-symbolic)', icon: 'starred-symbolic' },
+            { label: '🎮 Games (input-gaming-symbolic)', icon: 'input-gaming-symbolic' },
+            { label: '🎵 Music (folder-music-symbolic)', icon: 'folder-music-symbolic' },
+            { label: '⚙️ Settings / Tool (emblem-system-symbolic)', icon: 'emblem-system-symbolic' },
+        ];
+
+        let sidebarRows = [];
+        const rebuildSidebarRows = () => {
+            for (const r of sidebarRows)
+                sidebarGroup.remove(r);
+            sidebarRows = [];
+
+            const items = loadSidebarItems();
+            const saveItems = next => {
+                settings.set_string('sidebar-items', JSON.stringify(next));
+            };
+
+            items.forEach((item, index) => {
+                const isDivider = item.type === 'divider' || item.id === 'sep' || (item.id && item.id.startsWith('sep-'));
+                const isCustom = item.type === 'custom';
+                const rowTitle = isDivider
+                    ? '── Divider Line ──'
+                    : isCustom
+                        ? `${/^[a-z0-9-]+$/i.test(item.icon || '') ? '✨' : (item.icon || '✨')} ${item.label || 'Custom Shortcut'}`
+                        : (SIDEBAR_LABELS[item.id] || item.id);
+
+                const row = new Adw.ActionRow({
+                    title: rowTitle,
+                    subtitle: isCustom ? (item.command || '') : '',
+                });
+
+                const upBtn = new Gtk.Button({
+                    icon_name: 'go-up-symbolic',
+                    valign: Gtk.Align.CENTER,
+                    sensitive: index > 0,
+                    tooltip_text: 'Move Up',
+                });
+                upBtn.connect('clicked', () => {
+                    const next = loadSidebarItems();
+                    [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                    saveItems(next);
+                    rebuildSidebarRows();
+                });
+
+                const downBtn = new Gtk.Button({
+                    icon_name: 'go-down-symbolic',
+                    valign: Gtk.Align.CENTER,
+                    sensitive: index < items.length - 1,
+                    tooltip_text: 'Move Down',
+                });
+                downBtn.connect('clicked', () => {
+                    const next = loadSidebarItems();
+                    [next[index], next[index + 1]] = [next[index + 1], next[index]];
+                    saveItems(next);
+                    rebuildSidebarRows();
+                });
+
+                const box = new Gtk.Box({ spacing: 6, valign: Gtk.Align.CENTER });
+                box.append(upBtn);
+                box.append(downBtn);
+
+                if (isDivider || isCustom) {
+                    const delBtn = new Gtk.Button({
+                        icon_name: 'user-trash-symbolic',
+                        valign: Gtk.Align.CENTER,
+                        tooltip_text: isDivider ? 'Remove Divider' : 'Delete Custom Shortcut',
+                    });
+                    delBtn.add_css_class('destructive-action');
+                    delBtn.connect('clicked', () => {
+                        const next = loadSidebarItems();
+                        next.splice(index, 1);
+                        saveItems(next);
+                        rebuildSidebarRows();
+                    });
+                    box.append(delBtn);
+                }
+
+                const sw = new Gtk.Switch({
+                    active: item.visible !== false,
+                    valign: Gtk.Align.CENTER,
+                });
+                sw.connect('notify::active', () => {
+                    const next = loadSidebarItems();
+                    if (next[index]) next[index].visible = sw.active;
+                    saveItems(next);
+                });
+                box.append(sw);
+                row.add_suffix(box);
+
+                sidebarGroup.add(row);
+                sidebarRows.push(row);
+            });
+
+            // + Add Divider Row
+            const addDivRow = new Adw.ActionRow({
+                title: 'Add Divider Line',
+                subtitle: 'Insert a new horizontal separator you can move anywhere in the sidebar',
+            });
+            const addDivBtn = new Gtk.Button({ label: '+ Add Divider', valign: Gtk.Align.CENTER });
+            addDivBtn.connect('clicked', () => {
+                const next = loadSidebarItems();
+                next.push({ id: `sep-${Date.now()}`, type: 'divider', visible: true });
+                saveItems(next);
+                rebuildSidebarRows();
+                window.add_toast(new Adw.Toast({ title: 'Divider added to sidebar!', timeout: 2 }));
+            });
+            addDivRow.add_suffix(addDivBtn);
+            sidebarGroup.add(addDivRow);
+            sidebarRows.push(addDivRow);
+
+            // + Add Custom Shortcut Builder
+            const shortcutExpander = new Adw.ExpanderRow({
+                title: '✨ Add Custom Shortcut',
+                subtitle: 'Create a sidebar button for any folder, website URL, or Linux command',
+            });
+
+            const nameEntry = new Adw.EntryRow({ title: 'Shortcut Name (e.g. Screenshots)' });
+            const presetCombo = new Adw.ComboRow({
+                title: 'Icon Preset',
+                model: Gtk.StringList.new(ICON_PRESETS.map(p => p.label)),
+            });
+            const iconEntry = new Adw.EntryRow({
+                title: 'Custom Emoji or Symbolic Icon (e.g. 📸, 🩰, or folder-symbolic)',
+                text: '✨',
+            });
+            const cmdEntry = new Adw.EntryRow({
+                title: 'Command, Folder Path, or URL (e.g. ~/Pictures or https://...)',
+            });
+
+            const createRow = new Adw.ActionRow({ title: 'Save Shortcut to Sidebar' });
+            const createBtn = new Gtk.Button({ label: '+ Add Shortcut', valign: Gtk.Align.CENTER });
+            createBtn.add_css_class('suggested-action');
+            createBtn.connect('clicked', () => {
+                const lbl = nameEntry.text.trim();
+                const cmd = cmdEntry.text.trim();
+                if (!lbl || !cmd) {
+                    window.add_toast(new Adw.Toast({ title: 'Please enter both a Name and a Command/Path.', timeout: 3 }));
+                    return;
+                }
+                const preset = ICON_PRESETS[presetCombo.selected] || ICON_PRESETS[0];
+                const iconVal = preset.icon || iconEntry.text.trim() || '✨';
+                const next = loadSidebarItems();
+                next.push({
+                    id: `custom-${Date.now()}`,
+                    type: 'custom',
+                    label: lbl,
+                    icon: iconVal,
+                    command: cmd,
+                    visible: true,
+                });
+                saveItems(next);
+                rebuildSidebarRows();
+                window.add_toast(new Adw.Toast({ title: `Added "${lbl}" to sidebar!`, timeout: 3 }));
+            });
+            createRow.add_suffix(createBtn);
+
+            shortcutExpander.add_row(nameEntry);
+            shortcutExpander.add_row(presetCombo);
+            shortcutExpander.add_row(iconEntry);
+            shortcutExpander.add_row(cmdEntry);
+            shortcutExpander.add_row(createRow);
+            sidebarGroup.add(shortcutExpander);
+            sidebarRows.push(shortcutExpander);
+
+            // Reset Sidebar Row
+            const resetRow = new Adw.ActionRow({
+                title: 'Reset Sidebar to Default',
+                subtitle: 'Restore default item order and visibility',
+            });
+            const resetBtn = new Gtk.Button({ label: '↺ Reset', valign: Gtk.Align.CENTER });
+            resetBtn.connect('clicked', () => {
+                saveItems(DEFAULT_SIDEBAR.map(x => ({ ...x })));
+                rebuildSidebarRows();
+                window.add_toast(new Adw.Toast({ title: 'Sidebar reset to default!', timeout: 3 }));
+            });
+            resetRow.add_suffix(resetBtn);
+            sidebarGroup.add(resetRow);
+            sidebarRows.push(resetRow);
+        };
+        rebuildSidebarRows();
+
+        // 3. Export / Import Settings Backup
+        const backupGroup = new Adw.PreferencesGroup({
+            title: 'Settings Backup & Restore',
+            description: 'Save your skins, pins, sidebar layout, and monitor settings to a JSON file.',
+        });
+        customPage.add(backupGroup);
+
+        const exportRow = new Adw.ActionRow({
+            title: 'Export Settings Backup',
+            subtitle: 'Save all Elsa-Cute-WinStart preferences to a .json file',
+        });
+        const exportBtn = new Gtk.Button({ label: 'Export JSON…', valign: Gtk.Align.CENTER });
+        exportBtn.connect('clicked', () => {
+            const dialog = new Gtk.FileDialog({
+                title: 'Export Elsa-Cute-WinStart Settings',
+                initial_name: 'elsa-cute-winstart-backup.json',
+            });
+            dialog.save(window, null, (dlg, res) => {
+                try {
+                    const file = dlg.save_finish(res);
+                    if (!file) return;
+                    const schema = settings.settings_schema;
+                    const payload = { version: 3, settings: {} };
+                    for (const key of schema.list_keys()) {
+                        if (key === 'detected-monitors') continue;
+                        payload.settings[key] = settings.get_value(key).recursiveUnpack();
+                    }
+                    const bytes = new TextEncoder().encode(JSON.stringify(payload, null, 2));
+                    file.replace_contents(bytes, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+                    window.add_toast(new Adw.Toast({ title: 'Backup exported successfully!', timeout: 3 }));
+                } catch (_e) {
+                    // User cancelled or write failed
+                }
+            });
+        });
+        exportRow.add_suffix(exportBtn);
+        backupGroup.add(exportRow);
+
+        const importRow = new Adw.ActionRow({
+            title: 'Import Settings Backup',
+            subtitle: 'Restore preferences from a previously exported .json file',
+        });
+        const importBtn = new Gtk.Button({ label: 'Import JSON…', valign: Gtk.Align.CENTER });
+        importBtn.connect('clicked', () => {
+            const dialog = new Gtk.FileDialog({
+                title: 'Import Elsa-Cute-WinStart Settings',
+            });
+            dialog.open(window, null, (dlg, res) => {
+                try {
+                    const file = dlg.open_finish(res);
+                    if (!file) return;
+                    const [, contents] = file.load_contents(null);
+                    const parsed = JSON.parse(new TextDecoder('utf-8').decode(contents));
+                    const incoming = parsed?.settings || parsed;
+                    const schema = settings.settings_schema;
+                    let applied = 0;
+                    for (const key of schema.list_keys()) {
+                        if (key === 'detected-monitors' || !(key in incoming)) continue;
+                        const typeStr = schema.get_key(key).get_value_type().dup_string();
+                        const val = incoming[key];
+                        if (typeStr === 's' && typeof val === 'string') {
+                            settings.set_string(key, val);
+                            applied++;
+                        } else if (typeStr === 'i' && typeof val === 'number') {
+                            settings.set_int(key, Math.round(val));
+                            applied++;
+                        } else if (typeStr === 'b' && typeof val === 'boolean') {
+                            settings.set_boolean(key, val);
+                            applied++;
+                        } else if (typeStr === 'as' && Array.isArray(val)) {
+                            settings.set_strv(key, val.map(String));
+                            applied++;
+                        }
+                    }
+                    rebuildSidebarRows();
+                    window.add_toast(new Adw.Toast({ title: `Restored ${applied} settings from backup!`, timeout: 4 }));
+                } catch (_e) {
+                    window.add_toast(new Adw.Toast({ title: 'Could not read backup JSON file.', timeout: 4 }));
+                }
+            });
+        });
+        importRow.add_suffix(importBtn);
+        backupGroup.add(importRow);
+
+        // 4. Return to Default GNOME (Cold Switch)
+        const coldGroup = new Adw.PreferencesGroup({
+            title: 'Return to Default GNOME',
+            description: 'Instantly restore the standard GNOME top bar, dock, and Super key, then disable Elsa-Cute-WinStart.',
+        });
+        customPage.add(coldGroup);
+
+        const coldRow = new Adw.ActionRow({
+            title: 'Cold Switch to Default GNOME',
+            subtitle: 'Safe, reversible—you can re-enable Elsa-Cute-WinStart anytime in Extensions',
+        });
+        const coldBtn = new Gtk.Button({
+            label: 'Return to GNOME',
+            valign: Gtk.Align.CENTER,
+        });
+        coldBtn.add_css_class('destructive-action');
+        coldBtn.connect('clicked', () => {
+            settings.set_boolean('hide-top-panel', false);
+            settings.set_boolean('hide-ubuntu-dock', false);
+            settings.set_boolean('override-super-key', false);
+            try {
+                Gio.Subprocess.new(['gnome-extensions', 'disable', this.metadata.uuid], Gio.SubprocessFlags.NONE);
+            } catch (_e) {}
+            window.close();
+        });
+        coldRow.add_suffix(coldBtn);
+        coldGroup.add(coldRow);
+
+        addCuteFooter(customPage);
     }
 }

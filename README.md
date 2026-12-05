@@ -1,4 +1,4 @@
-# 🌸 Elsa-Cute-WinStart ✨ v2.0
+# 🌸 Elsa-Cute-WinStart ✨ v3.0
 
 A cute, glossy, **Open-Shell & Windows 7-inspired** multi-monitor taskbar and Start Menu for GNOME Shell (46–51) on **Fedora, Ubuntu, and Debian**.
 
@@ -6,7 +6,7 @@ Built with 💖 by [Elsa Ballerina](https://elsaballerina.github.io/).
 
 ---
 
-## ✨ What's New in v2.0
+## ✨ What's New in v3.0
 
 * **Open-Shell / Windows 7 Two-Column Start Menu:**
   * **Left Column:** Pinned Favorites (right-click any app to Pin/Unpin), Quick Launch, **All Programs** toggle, and instant **type-to-search** (press `Super/Win`, start typing right away, and hit `Enter` to launch).

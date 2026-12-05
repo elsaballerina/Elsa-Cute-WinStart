@@ -79,7 +79,26 @@ function openDirectory(path) {
 }
 
 export default class ElsaCuteWinStartExtension extends Extension {
+    _skipStartupOverview() {
+        if (!Main.layoutManager._startingUp)
+            return;
+
+        if (this._startupCompleteId) {
+            Main.layoutManager.disconnect(this._startupCompleteId);
+            this._startupCompleteId = 0;
+        }
+
+        this._startupCompleteId = Main.layoutManager.connect('startup-complete', () => {
+            if (this._startupCompleteId) {
+                Main.layoutManager.disconnect(this._startupCompleteId);
+                this._startupCompleteId = 0;
+            }
+            Main.overview.hide();
+        });
+    }
+
     enable() {
+        this._skipStartupOverview();
         this._settings = this.getSettings();
         this._distro = detectDistro();
         this._panels = [];
@@ -139,6 +158,11 @@ export default class ElsaCuteWinStartExtension extends Extension {
     }
 
     disable() {
+        if (this._startupCompleteId) {
+            Main.layoutManager.disconnect(this._startupCompleteId);
+            this._startupCompleteId = 0;
+        }
+        this._restoreSystemMenus();
         this._removeSuperKeyOverride();
         this._restoreUbuntuDock();
 
@@ -233,12 +257,49 @@ export default class ElsaCuteWinStartExtension extends Extension {
             this._overlayKeyBlocked = true;
         }
 
+        if (Main.wm?.allowKeybinding) {
+            Main.wm.allowKeybinding(
+                'overlay-key',
+                Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP
+            );
+        }
+
         this._customOverlayKeyId = global.display.connect('overlay-key', () => {
+            const now = GLib.get_monotonic_time();
+            const openMenus = (this._panels || [])
+                .map(p => p.startMenu)
+                .filter(m => m && (m.isOpen || m.actor.visible));
+
+            if (openMenus.length > 0) {
+                this._lastMenuClosedAt = now;
+                for (const m of openMenus) {
+                    if (m.isOpen) m.close(true);
+                    else m.actor.hide();
+                }
+                return;
+            }
+
+            if (this._lastMenuClosedAt && (now - this._lastMenuClosedAt) < 400000) {
+                this._lastMenuClosedAt = 0;
+                return;
+            }
+
             this._toggleActiveStartMenu();
         });
     }
 
     _removeSuperKeyOverride() {
+        if (Main.wm?.allowKeybinding) {
+            Main.wm.allowKeybinding(
+                'overlay-key',
+                Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW
+            );
+        }
+        if (this._superStageCaptureId) {
+            global.stage.disconnect(this._superStageCaptureId);
+            this._superStageCaptureId = 0;
+        }
+        this._superPressedWhileOpen = false;
         if (this._customOverlayKeyId) {
             global.display.disconnect(this._customOverlayKeyId);
             this._customOverlayKeyId = 0;
@@ -250,6 +311,14 @@ export default class ElsaCuteWinStartExtension extends Extension {
     }
 
     _toggleActiveStartMenu() {
+        if (this._settings.get_string('super-key-action') === 'overview') {
+            for (const p of this._panels || []) {
+                if (p.startMenu && p.startMenu.isOpen) p.startMenu.close(true);
+                if (p.rightMenu) p.rightMenu.close();
+            }
+            Main.overview.toggle();
+            return;
+        }
         const currentMon = global.display.get_current_monitor();
         let target = this._panels.find(p => p.monitorIndex === currentMon && p.startMenu);
         if (!target) target = this._panels.find(p => p.startMenu);
@@ -259,11 +328,13 @@ export default class ElsaCuteWinStartExtension extends Extension {
             return;
         }
 
+        const anyOpen = this._panels.some(p => p.startMenu && p.startMenu.isOpen);
         for (const p of this._panels) {
-            if (p !== target && p.startMenu) p.startMenu.close();
+            if (p.startMenu && p.startMenu.isOpen) p.startMenu.close(true);
             if (p.rightMenu) p.rightMenu.close();
         }
-        target.startMenu.toggle();
+        if (!anyOpen)
+            target.startMenu.open(true);
     }
 
     _connectSignal(obj, signal, callback) {
@@ -457,6 +528,309 @@ export default class ElsaCuteWinStartExtension extends Extension {
         });
     }
 
+    _wrapResizable(menu, contentBox, defaultW, defaultH) {
+        const isTop = menu._arrowSide === St.Side.TOP;
+
+        const applySize = (w, h) => {
+            const parts = [];
+            if (w > 0) parts.push(`width: ${w}px;`);
+            if (h > 0) parts.push(`height: ${h}px;`);
+            contentBox.set_style(parts.length ? parts.join(' ') : null);
+        };
+
+        const syncFromSettings = () => {
+            applySize(this._settings.get_int('menu-width'), this._settings.get_int('menu-height'));
+        };
+        syncFromSettings();
+
+        const outer = new St.BoxLayout({ x_expand: true, y_expand: true });
+        outer.layout_manager.orientation = Clutter.Orientation.VERTICAL;
+        const midRow = new St.BoxLayout({ x_expand: true, y_expand: true });
+        const edgeRow = new St.BoxLayout({ x_expand: true });
+
+        const edgeH = new St.Widget({
+            style_class: 'ecws-resize-edge-h',
+            reactive: true,
+            track_hover: true,
+            can_focus: false,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            height: 8,
+        });
+        const edgeV = new St.Widget({
+            style_class: 'ecws-resize-edge-v',
+            reactive: true,
+            track_hover: true,
+            can_focus: false,
+            x_expand: false,
+            y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
+            width: 10,
+        });
+        const corner = new St.Widget({
+            style_class: 'ecws-resize-corner',
+            reactive: true,
+            track_hover: true,
+            can_focus: false,
+            width: 12,
+            height: 8,
+        });
+
+        edgeRow.add_child(edgeH);
+        edgeRow.add_child(corner);
+
+        contentBox.x_expand = true;
+        contentBox.y_expand = true;
+        midRow.add_child(contentBox);
+        midRow.add_child(edgeV);
+
+        if (isTop) {
+            outer.add_child(midRow);
+            outer.add_child(edgeRow);
+        } else {
+            outer.add_child(edgeRow);
+            outer.add_child(midRow);
+        }
+
+        const cursorNames = {
+            NS: ['NS_RESIZE', 'N_RESIZE', 'NORTH_SOUTH'],
+            EW: ['EW_RESIZE', 'E_RESIZE', 'EAST_WEST'],
+            NESW: ['NESW_RESIZE', 'NE_RESIZE', 'NORTH_EAST_SOUTH_WEST'],
+            NWSE: ['NWSE_RESIZE', 'SE_RESIZE', 'NORTH_WEST_SOUTH_EAST'],
+        };
+
+        const applyActorCursor = (actor, kind) => {
+            if (typeof actor.set_cursor_type === 'function' && Clutter.CursorType) {
+                for (const n of (cursorNames[kind] || [])) {
+                    if (Clutter.CursorType[n] !== undefined) {
+                        try {
+                            actor.set_cursor_type(Clutter.CursorType[n]);
+                            return;
+                        } catch (_e) {}
+                    }
+                }
+            }
+        };
+
+        let pollId = 0;
+        let releaseGuardId = 0;
+        let activeHandle = null;
+        let curW = 0;
+        let curH = 0;
+        let moved = false;
+
+        const stopDrag = (save) => {
+            if (pollId) {
+                GLib.Source.remove(pollId);
+                pollId = 0;
+            }
+            if (releaseGuardId) {
+                global.stage.disconnect(releaseGuardId);
+                releaseGuardId = 0;
+            }
+            if (activeHandle) {
+                activeHandle.remove_style_class_name('dragging');
+                activeHandle = null;
+            }
+            if (save && moved) {
+                if (curW > 0) this._settings.set_int('menu-width', curW);
+                if (curH > 0) this._settings.set_int('menu-height', curH);
+            }
+            moved = false;
+        };
+
+        const attachHandle = (handle, resizeX, resizeY, cursorKind) => {
+            applyActorCursor(handle, cursorKind);
+
+            let lastClickUs = 0;
+            handle.connect('button-press-event', (_actor, event) => {
+                if (event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
+                stopDrag(false);
+
+                const nowUs = GLib.get_monotonic_time();
+                if (nowUs - lastClickUs < 350000) {
+                    lastClickUs = 0;
+                    this._settings.set_int('menu-width', 0);
+                    this._settings.set_int('menu-height', 0);
+                    applySize(0, 0);
+                    return Clutter.EVENT_STOP;
+                }
+                lastClickUs = nowUs;
+
+                const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor || 1;
+                const [startX, startY] = global.get_pointer();
+                const savedW = this._settings.get_int('menu-width');
+                const savedH = this._settings.get_int('menu-height');
+                let rawW = contentBox.width;
+                let rawH = contentBox.height;
+                try {
+                    const cBox = contentBox.get_theme_node().get_content_box(contentBox.get_allocation_box());
+                    if (cBox.get_width() > 0) rawW = cBox.get_width();
+                    if (cBox.get_height() > 0) rawH = cBox.get_height();
+                } catch (_e) {}
+                const startW = Math.round(rawW / scale) || savedW || defaultW;
+                const startH = Math.round(rawH / scale) || savedH || defaultH;
+
+                const mon = Main.layoutManager.findMonitorForActor(menu.actor) || Main.layoutManager.primaryMonitor;
+                const maxW = Math.max(startW, Math.round(((mon ? mon.width : 1280) - 48) / scale));
+                const maxH = Math.max(startH, Math.round(((mon ? mon.height : 800) - 96) / scale));
+                const minW = Math.min(360, startW);
+                const minH = Math.min(300, startH);
+                const dirY = isTop ? 1 : -1;
+
+                curW = savedW;
+                curH = savedH;
+                moved = false;
+                activeHandle = handle;
+                handle.add_style_class_name('dragging');
+
+                releaseGuardId = global.stage.connect('captured-event', (_stage, ev) => {
+                    if (ev.type() === Clutter.EventType.BUTTON_RELEASE) {
+                        stopDrag(true);
+                        return Clutter.EVENT_STOP;
+                    }
+                    return Clutter.EVENT_PROPAGATE;
+                });
+
+                pollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
+                    const [cx, cy, mods] = global.get_pointer();
+                    const leftHeld = (mods & Clutter.ModifierType.BUTTON1_MASK) !== 0;
+                    const dx = (cx - startX) / scale;
+                    const dy = (cy - startY) / scale;
+
+                    if (!moved && (Math.abs(dx) > 2 || Math.abs(dy) > 2))
+                        moved = true;
+
+                    if (moved) {
+                        if (resizeX) curW = Math.max(minW, Math.min(maxW, Math.round(startW + dx)));
+                        if (resizeY) curH = Math.max(minH, Math.min(maxH, Math.round(startH + dy * dirY)));
+                        applySize(curW, curH);
+                    }
+
+                    if (!leftHeld) {
+                        stopDrag(true);
+                        return GLib.SOURCE_REMOVE;
+                    }
+                    return GLib.SOURCE_CONTINUE;
+                });
+
+                return Clutter.EVENT_STOP;
+            });
+        };
+
+        attachHandle(edgeH, false, true, 'NS');
+        attachHandle(edgeV, true, false, 'EW');
+        attachHandle(corner, true, true, isTop ? 'NWSE' : 'NESW');
+
+        const subW = this._settings.connect('changed::menu-width', () => {
+            if (!pollId) syncFromSettings();
+        });
+        const subH = this._settings.connect('changed::menu-height', () => {
+            if (!pollId) syncFromSettings();
+        });
+
+        if (!this._openStartMenus)
+            this._openStartMenus = new Set();
+
+        menu.connect('open-state-changed', (_m, isOpen) => {
+            if (isOpen) {
+                this._openStartMenus.add(menu);
+            } else {
+                this._openStartMenus.delete(menu);
+                stopDrag(false);
+            }
+        });
+        outer.connect('destroy', () => {
+            if (this._openStartMenus)
+                this._openStartMenus.delete(menu);
+            stopDrag(false);
+            if (this._settings) {
+                this._settings.disconnect(subW);
+                this._settings.disconnect(subH);
+            }
+        });
+
+        return outer;
+    }
+
+    _toggleAnchoredSystemMenu(indicator, anchorBtn) {
+        const menu = indicator?.menu;
+        if (!menu) return;
+
+        const panelActor = anchorBtn.get_parent() || anchorBtn;
+        const mon = Main.layoutManager.findMonitorForActor(panelActor) || Main.layoutManager.primaryMonitor;
+        const [, panelY] = panelActor.get_transformed_position();
+        const side = (mon && (panelY - mon.y) < (mon.height / 2)) ? St.Side.TOP : St.Side.BOTTOM;
+
+        if (!this._savedSystemMenus)
+            this._savedSystemMenus = new Map();
+
+        if (!this._savedSystemMenus.has(menu)) {
+            const bp = menu._boxPointer;
+            this._savedSystemMenus.set(menu, {
+                sourceActor: menu.sourceActor,
+                arrowAlignment: menu._arrowAlignment,
+                bpArrowAlignment: bp ? bp._arrowAlignment : 0.5,
+                bpSourceAlignment: bp ? bp._sourceAlignment : 0.5,
+                userArrowSide: bp ? bp._userArrowSide : St.Side.TOP,
+            });
+        }
+
+        for (const other of [Main.panel?.statusArea?.quickSettings?.menu, Main.panel?.statusArea?.dateMenu?.menu]) {
+            if (other && other !== menu && other.isOpen)
+                other.close(false);
+        }
+
+        if (menu.isOpen && menu._ecwsLastBtn === anchorBtn) {
+            menu.close(true);
+            return;
+        }
+
+        if (menu.isOpen)
+            menu.close(false);
+
+        menu._ecwsLastBtn = anchorBtn;
+        menu.sourceActor = panelActor;
+        menu._arrowAlignment = 1.0;
+
+        if (menu._boxPointer) {
+            menu._boxPointer._userArrowSide = side;
+            menu._boxPointer._arrowSide = side;
+            menu._boxPointer._arrowAlignment = 1.0;
+            if (typeof menu._boxPointer.setSourceAlignment === 'function')
+                menu._boxPointer.setSourceAlignment(1.0);
+            else
+                menu._boxPointer._sourceAlignment = 1.0;
+            menu._boxPointer.setPosition(panelActor, 1.0);
+        }
+
+        menu.open(true);
+    }
+
+    _restoreSystemMenus() {
+        if (!this._savedSystemMenus) return;
+        for (const [menu, orig] of this._savedSystemMenus.entries()) {
+            try {
+                if (menu.isOpen) menu.close(false);
+                delete menu._ecwsLastBtn;
+                menu.sourceActor = orig.sourceActor;
+                menu._arrowAlignment = orig.arrowAlignment;
+                if (menu._boxPointer) {
+                    menu._boxPointer._userArrowSide = orig.userArrowSide;
+                    menu._boxPointer._arrowSide = orig.userArrowSide;
+                    menu._boxPointer._arrowAlignment = orig.bpArrowAlignment;
+                    if (typeof menu._boxPointer.setSourceAlignment === 'function')
+                        menu._boxPointer.setSourceAlignment(orig.bpSourceAlignment);
+                    else
+                        menu._boxPointer._sourceAlignment = orig.bpSourceAlignment;
+                    if (orig.sourceActor)
+                        menu._boxPointer.setPosition(orig.sourceActor, orig.arrowAlignment);
+                }
+            } catch (_e) {}
+        }
+        this._savedSystemMenus.clear();
+    }
+
     _makeAppButton(appInfo, menu, isPinned, onPinChanged) {
         const name = appInfo.get_display_name() || appInfo.get_name() || '';
         const appId = appInfo.get_id();
@@ -526,9 +900,19 @@ export default class ElsaCuteWinStartExtension extends Extension {
         const menu = new PopupMenu.PopupMenu(startBtn, 0.0, side);
         menu.actor.add_style_class_name('ecws-menu-popup');
         menu.actor.add_style_class_name(`theme-${themeKey}`);
+        if (this._settings.get_boolean('compact-menu-icons'))
+            menu.actor.add_style_class_name('ecws-opt-compact');
+        if (this._settings.get_boolean('enable-text-glow'))
+            menu.actor.add_style_class_name('ecws-opt-glow');
+        if (this._settings.get_boolean('floating-borders'))
+            menu.actor.add_style_class_name('ecws-opt-floating');
         menu.box.set_style(`background-color: rgba(${themeDef.menuRgb}, ${alpha});`);
         Main.uiGroup.add_child(menu.actor);
         menu.actor.hide();
+        menu.connect('open-state-changed', (_m, isOpen) => {
+            if (!isOpen)
+                this._lastMenuClosedAt = GLib.get_monotonic_time();
+        });
 
         const rootItem = new PopupMenu.PopupBaseMenuItem({
             reactive: false,
@@ -548,11 +932,50 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
     _populateWin7Menu(rootItem, menu, position) {
         const shellBox = new St.BoxLayout({ style_class: 'ecws-win7-shell' });
-        rootItem.add_child(shellBox);
+        rootItem.add_child(this._wrapResizable(menu, shellBox, 540, 490));
+
+        // --- VERTICAL DISTRO BANNER ---
+        if (this._settings.get_boolean('show-distro-banner')) {
+            const customText = (this._settings.get_string('distro-banner-text') || '').trim();
+            const distroPretty = (this._distro?.pretty || 'Linux').split('(')[0].trim();
+            const bannerText = customText || distroPretty;
+
+            const banner = new St.DrawingArea({
+                style_class: 'ecws-distro-banner',
+                width: 34,
+                y_expand: true,
+            });
+            banner.connect('repaint', area => {
+                const cr = area.get_context();
+                const [w, h] = area.get_surface_size();
+                const fg = area.get_theme_node().get_foreground_color();
+                cr.save();
+                cr.setSourceRGBA(fg.red / 255, fg.green / 255, fg.blue / 255, 0.16);
+                cr.rectangle(w - 1, 0, 1, h);
+                cr.fill();
+
+                cr.selectFontFace('Sans', 0, 1);
+                let fontSize = 15;
+                cr.setFontSize(fontSize);
+                const maxLen = Math.max(80, h - 16);
+                while (fontSize > 11 && cr.textExtents(bannerText).width > maxLen) {
+                    fontSize -= 0.5;
+                    cr.setFontSize(fontSize);
+                }
+                cr.setSourceRGBA(fg.red / 255, fg.green / 255, fg.blue / 255, 0.92);
+                cr.translate(w / 2 + Math.round(fontSize * 0.36), h - 8);
+                cr.rotate(-Math.PI / 2);
+                cr.showText(bannerText);
+                cr.restore();
+                cr.$dispose();
+            });
+            shellBox.add_child(banner);
+        }
 
         // --- LEFT COLUMN: PINNED / ALL PROGRAMS + SEARCH ---
         const leftCol = new St.BoxLayout({
             style_class: 'ecws-win7-left',
+            x_expand: true,
             orientation: Clutter.Orientation.VERTICAL,
             y_expand: true,
         });
@@ -712,6 +1135,14 @@ export default class ElsaCuteWinStartExtension extends Extension {
             rightCol.add_child(userCard);
         }
 
+        const openUri = uri => {
+            try {
+                Gio.AppInfo.launch_default_for_uri(uri, null);
+            } catch (_e) {
+                runCommand(`xdg-open ${uri}`);
+            }
+        };
+
         const addPlace = (label, iconName, callback) => {
             const btn = new St.Button({
                 style_class: 'ecws-place-item',
@@ -732,18 +1163,77 @@ export default class ElsaCuteWinStartExtension extends Extension {
         };
 
         const home = GLib.get_home_dir();
-        addPlace('Home', 'user-home-symbolic', () => openDirectory(home));
-        addPlace('Documents', 'folder-documents-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || home));
-        addPlace('Downloads', 'folder-download-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || home));
-        addPlace('Pictures', 'folder-pictures-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) || home));
-        addPlace('Music', 'folder-music-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) || home));
+        const sidebarCatalog = {
+            'home': () => addPlace('Home', 'user-home-symbolic', () => openDirectory(home)),
+            'documents': () => addPlace('Documents', 'folder-documents-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || home)),
+            'downloads': () => addPlace('Downloads', 'folder-download-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || home)),
+            'recent': () => addPlace('Recent Files', 'document-open-recent-symbolic', () => openUri('recent:///')),
+            'sep': () => rightCol.add_child(new St.Widget({ style_class: 'ecws-places-sep' })),
+            'sysmon': () => addPlace('System Monitor', 'utilities-system-monitor-symbolic', () => runFirstAvailable(['gnome-system-monitor', 'missioncenter', 'resources'])),
+            'software': () => addPlace('Software', 'system-software-install-symbolic', () => runFirstAvailable(['gnome-software', 'bazaar', 'snap-store'])),
+            'settings': () => addPlace('System Settings', 'emblem-system-symbolic', () => runFirstAvailable(['gnome-control-center'])),
+            'terminal': () => addPlace('Terminal', 'utilities-terminal-symbolic', () => runFirstAvailable(['ptyxis', 'gnome-terminal', 'kgx', 'x-terminal-emulator'])),
+            'quickrun': () => addPlace('Quick Run...', 'system-run-symbolic', () => Main.openRunDialog()),
+            'winstart-settings': () => addPlace('WinStart Settings', 'preferences-desktop-symbolic', () => this.openPreferences()),
+        };
+        const defaultSidebar = Object.keys(sidebarCatalog).map(id => ({ id, visible: true }));
+        let sidebarItems = defaultSidebar;
+        try {
+            const parsed = JSON.parse(this._settings.get_string('sidebar-items'));
+            if (Array.isArray(parsed) && parsed.length > 0)
+                sidebarItems = parsed;
+        } catch (_e) {
+            sidebarItems = defaultSidebar;
+        }
+        const addCustomPlace = entry => {
+            const btn = new St.Button({
+                style_class: 'ecws-place-item',
+                reactive: true,
+                track_hover: true,
+                x_expand: true,
+                x_align: Clutter.ActorAlign.FILL,
+            });
+            const row = new St.BoxLayout({ style: 'spacing: 8px;', x_expand: true, x_align: Clutter.ActorAlign.START });
+            const iconVal = (entry.icon || 'application-x-executable-symbolic').trim();
+            if (/^[a-z0-9-]+$/i.test(iconVal)) {
+                row.add_child(new St.Icon({ icon_name: iconVal, icon_size: 18 }));
+            } else {
+                row.add_child(new St.Label({
+                    text: iconVal,
+                    style: 'font-size: 14px; min-width: 18px;',
+                    y_align: Clutter.ActorAlign.CENTER,
+                }));
+            }
+            row.add_child(new St.Label({ text: entry.label || 'Shortcut', y_align: Clutter.ActorAlign.CENTER }));
+            btn.set_child(row);
+            btn.connect('clicked', () => {
+                menu.close();
+                const rawCmd = (entry.command || '').trim();
+                if (!rawCmd) return;
+                if (/^(https?|file):\/\//i.test(rawCmd)) {
+                    openUri(rawCmd);
+                    return;
+                }
+                const expanded = rawCmd.startsWith('~/') ? `${home}/${rawCmd.slice(2)}` : rawCmd;
+                if (expanded.startsWith('/') && GLib.file_test(expanded, GLib.FileTest.IS_DIR)) {
+                    openDirectory(expanded);
+                    return;
+                }
+                runCommand(rawCmd);
+            });
+            rightCol.add_child(btn);
+        };
 
-        rightCol.add_child(new St.Widget({ style_class: 'ecws-places-sep' }));
-
-        addPlace('System Settings', 'emblem-system-symbolic', () => runFirstAvailable(['gnome-control-center']));
-        addPlace('Terminal', 'utilities-terminal-symbolic', () => runFirstAvailable(['ptyxis', 'gnome-terminal', 'kgx', 'x-terminal-emulator']));
-        addPlace('Software', 'system-software-install-symbolic', () => runFirstAvailable(['gnome-software', 'bazaar', 'snap-store']));
-        addPlace('WinStart Settings', 'preferences-desktop-symbolic', () => this.openPreferences());
+        for (const entry of sidebarItems) {
+            if (!entry || entry.visible === false) continue;
+            if (entry.type === 'divider' || entry.id === 'sep' || (entry.id && entry.id.startsWith('sep-'))) {
+                rightCol.add_child(new St.Widget({ style_class: 'ecws-places-sep' }));
+            } else if (entry.type === 'custom') {
+                addCustomPlace(entry);
+            } else if (sidebarCatalog[entry.id]) {
+                sidebarCatalog[entry.id]();
+            }
+        }
 
         // Spacer pushes Power Bar cleanly to the bottom
         rightCol.add_child(new St.Widget({ y_expand: true }));
@@ -785,6 +1275,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
             addPower('system-shutdown-symbolic', '⏻ Shutdown', () => runCommand('gnome-session-quit --power-off'));
             addPower('system-reboot-symbolic', '🔄 Reboot', () => runCommand('gnome-session-quit --reboot'));
+            addPower('weather-clear-night-symbolic', '💤 Suspend', () => runCommand('systemctl suspend'));
             addPower('system-lock-screen-symbolic', '🔒 Lock', () => {
                 if (Main.screenShield) Main.screenShield.lock(true);
                 else runCommand('loginctl lock-session');
@@ -815,7 +1306,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
             style_class: 'ecws-start-menu-box',
             orientation: Clutter.Orientation.VERTICAL,
         });
-        rootItem.add_child(mainBox);
+        rootItem.add_child(this._wrapResizable(menu, mainBox, 520, 460));
 
         const searchEntry = new St.Entry({
             style_class: 'ecws-search-entry',
@@ -1012,7 +1503,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
             : '';
 
             const container = new St.BoxLayout({
-                style_class: `ecws-panel theme-${themeKey} style-${style}`,
+                style_class: `ecws-panel theme-${themeKey} style-${style}${this._settings.get_boolean('compact-menu-icons') ? ' ecws-opt-compact' : ''}${this._settings.get_boolean('enable-text-glow') ? ' ecws-opt-glow' : ''}${this._settings.get_boolean('floating-borders') ? ' ecws-opt-floating' : ''}`,
                 x: monitor.x,
                 y: yPos,
                 width: monitor.width,
@@ -1068,7 +1559,14 @@ export default class ElsaCuteWinStartExtension extends Extension {
                     }
                     if (button === 1) {
                         rightMenu.close();
-                        startMenu.toggle();
+                        const isShift = (event.get_state() & Clutter.ModifierType.SHIFT_MASK) !== 0;
+                        const action = this._settings.get_string(isShift ? 'start-shift-click-action' : 'start-click-action');
+                        if (action === 'overview') {
+                            if (startMenu.isOpen) startMenu.close(true);
+                            Main.overview.toggle();
+                        } else {
+                            startMenu.toggle();
+                        }
                         return Clutter.EVENT_STOP;
                     }
                     return Clutter.EVENT_PROPAGATE;
@@ -1100,9 +1598,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 trayBtn.set_child(trayBox);
 
                 trayBtn.connect('clicked', () => {
-                    if (Main.panel?.statusArea?.quickSettings) {
-                        Main.panel.statusArea.quickSettings.menu.toggle();
-                    }
+                    this._toggleAnchoredSystemMenu(Main.panel?.statusArea?.quickSettings, trayBtn);
                 });
                 container.add_child(trayBtn);
             }
@@ -1121,9 +1617,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 });
                 clockBtn.set_child(clockLabel);
                 clockBtn.connect('clicked', () => {
-                    if (Main.panel?.statusArea?.dateMenu) {
-                        Main.panel.statusArea.dateMenu.menu.toggle();
-                    }
+                    this._toggleAnchoredSystemMenu(Main.panel?.statusArea?.dateMenu, clockBtn);
                 });
                 container.add_child(clockBtn);
             }
@@ -1227,6 +1721,15 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
                     btn.set_child(box);
 
+                    btn.connect('button-press-event', (_actor, event) => {
+                        if (event.get_button() === 2 && this._settings.get_boolean('middle-click-close')) {
+                            const targetWin = groupWins[0];
+                            if (targetWin) targetWin.delete(global.get_current_time());
+                            return Clutter.EVENT_STOP;
+                        }
+                        return Clutter.EVENT_PROPAGATE;
+                    });
+
                     if (groupWins.length === 1) {
                         btn.connect('clicked', () => this._activateOrMinimizeWindow(groupWins[0]));
                     } else {
@@ -1283,7 +1786,11 @@ export default class ElsaCuteWinStartExtension extends Extension {
     }
 
     _formatTime() {
-        return GLib.DateTime.new_now_local().format('%H:%M');
+        const use24h = this._settings.get_boolean('clock-24h');
+        const showDate = this._settings.get_boolean('clock-show-date');
+        const timeFmt = use24h ? '%H:%M' : '%I:%M %p';
+        const fmt = showDate ? `%a %b %e  ${timeFmt}` : timeFmt;
+        return GLib.DateTime.new_now_local().format(fmt);
     }
 
     _startClock() {
