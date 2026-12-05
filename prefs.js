@@ -1,15 +1,16 @@
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
-import { THEMES, STYLES, TASK_MODES } from './themes.js';
+import { THEMES, STYLES, TASK_MODES, MENU_LAYOUTS, START_ICON_TYPES } from './themes.js';
 
 function addCuteHeader(page) {
     const group = new Adw.PreferencesGroup();
     const label = new Gtk.Label({
         use_markup: true,
-        label: '<span size="x-large" weight="bold">🌸 Elsa-Cute-WinStart ✨ v1.0</span>',
+        label: '<span size="x-large" weight="bold">🌸 Elsa-Cute-WinStart ✨ v2.0</span>',
         halign: Gtk.Align.CENTER,
         margin_top: 4,
         margin_bottom: 4,
@@ -34,11 +35,36 @@ function addCuteFooter(page) {
 export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window.set_title('🌸 Elsa-Cute-WinStart ✨ v1.0');
-        window.set_default_size(640, 620);
+        window.set_title('🌸 Elsa-Cute-WinStart ✨ v2.0');
+        window.set_default_size(680, 660);
+
+        const bindSwitch = (group, title, key, subtitle = null) => {
+            const opts = { title };
+            if (subtitle) opts.subtitle = subtitle;
+            const row = new Adw.SwitchRow(opts);
+            settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT);
+            group.add(row);
+            return row;
+        };
+
+        const addCombo = (group, title, mapObj, settingKey, labelFn = v => v) => {
+            const keys = Object.keys(mapObj);
+            const model = new Gtk.StringList();
+            keys.forEach(k => model.append(labelFn(mapObj[k])));
+            const row = new Adw.ComboRow({
+                title,
+                model,
+                selected: Math.max(0, keys.indexOf(settings.get_string(settingKey))),
+            });
+            row.connect('notify::selected', () => {
+                settings.set_string(settingKey, keys[row.selected]);
+            });
+            group.add(row);
+            return row;
+        };
 
         // =====================================================
-        // PAGE 1: APPEARANCE
+        // PAGE 1: APPEARANCE & GLOSS
         // =====================================================
         const appearancePage = new Adw.PreferencesPage({
             title: 'Appearance',
@@ -48,40 +74,47 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
         addCuteHeader(appearancePage);
 
         const themeGroup = new Adw.PreferencesGroup({
-            title: 'Theme & Style',
-            description: 'Calm, eye-friendly palettes paired with classic or cute shapes.',
+            title: 'Skins, Glass & Motion',
+            description: 'Glossy Aero glass and calm pastel themes with live transparency.',
         });
         appearancePage.add(themeGroup);
 
-        const themeKeys = Object.keys(THEMES);
-        const themeModel = new Gtk.StringList();
-        themeKeys.forEach(k => themeModel.append(THEMES[k].label));
+        addCombo(themeGroup, 'Color Theme / Skin', THEMES, 'theme', v => v.label);
+        addCombo(themeGroup, 'Panel Style', STYLES, 'panel-style');
 
-        const themeRow = new Adw.ComboRow({
-            title: 'Color Theme',
-            model: themeModel,
-            selected: Math.max(0, themeKeys.indexOf(settings.get_string('theme'))),
+        // Transparency / Opacity Slider
+        const opacityRow = new Adw.ActionRow({
+            title: 'Glass Opacity (%)',
+                                             subtitle: 'Adjust translucency of the taskbar and Start Menu',
         });
-        themeRow.connect('notify::selected', () => {
-            settings.set_string('theme', themeKeys[themeRow.selected]);
+        const opacityScale = new Gtk.Scale({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            adjustment: new Gtk.Adjustment({
+                lower: 45,
+                upper: 100,
+                step_increment: 1,
+                value: settings.get_int('panel-opacity'),
+            }),
+            draw_value: true,
+            digits: 0,
+            hexpand: true,
+            width_request: 180,
+            valign: Gtk.Align.CENTER,
         });
-        themeGroup.add(themeRow);
+        opacityScale.connect('value-changed', () => {
+            settings.set_int('panel-opacity', Math.round(opacityScale.get_value()));
+        });
+        opacityRow.add_suffix(opacityScale);
+        themeGroup.add(opacityRow);
 
-        const styleKeys = Object.keys(STYLES);
-        const styleModel = new Gtk.StringList();
-        styleKeys.forEach(k => styleModel.append(STYLES[k]));
+        bindSwitch(
+            themeGroup,
+            'Smooth Menu Animations',
+            'enable-animations',
+            'Automatically respects GNOME Reduced Motion'
+        );
 
-        const styleRow = new Adw.ComboRow({
-            title: 'Panel Style',
-            model: styleModel,
-            selected: Math.max(0, styleKeys.indexOf(settings.get_string('panel-style'))),
-        });
-        styleRow.connect('notify::selected', () => {
-            settings.set_string('panel-style', styleKeys[styleRow.selected]);
-        });
-        themeGroup.add(styleRow);
-
-        const sizeGroup = new Adw.PreferencesGroup({ title: 'Sizing & GNOME Bar' });
+        const sizeGroup = new Adw.PreferencesGroup({ title: 'Sizing & Desktop Integration' });
         appearancePage.add(sizeGroup);
 
         const addSpinRow = (title, key, min, max, step = 1) => {
@@ -102,50 +135,43 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
         addSpinRow('Icon Size (px)', 'icon-size', 14, 36, 2);
         addSpinRow('Font Size (pt)', 'font-size', 9, 18, 1);
 
-        const hideTopRow = new Adw.SwitchRow({
-            title: 'Hide Default GNOME Top Bar',
-            subtitle: 'Turn off anytime to bring the standard top bar back',
-        });
-        settings.bind('hide-top-panel', hideTopRow, 'active', Gio.SettingsBindFlags.DEFAULT);
-        sizeGroup.add(hideTopRow);
+        bindSwitch(
+            sizeGroup,
+            'Hide Default GNOME Top Bar',
+            'hide-top-panel',
+            'Turn off anytime to bring the standard top bar back'
+        );
+        bindSwitch(
+            sizeGroup,
+            'Hide Ubuntu Built-in Dock',
+            'hide-ubuntu-dock',
+            'Prevents overlapping bars on Ubuntu Desktop'
+        );
 
         addCuteFooter(appearancePage);
 
         // =====================================================
-        // PAGE 2: TASKS & START
+        // PAGE 2: START MENU & TASKBAR
         // =====================================================
         const tasksPage = new Adw.PreferencesPage({
-            title: 'Tasks & Start',
+            title: 'Start & Tasks',
             icon_name: 'view-list-symbolic',
         });
         window.add(tasksPage);
         addCuteHeader(tasksPage);
 
-        const taskGroup = new Adw.PreferencesGroup({ title: 'Taskbar Behavior' });
-        tasksPage.add(taskGroup);
-
-        const modeKeys = Object.keys(TASK_MODES);
-        const modeModel = new Gtk.StringList();
-        modeKeys.forEach(k => modeModel.append(TASK_MODES[k]));
-
-        const modeRow = new Adw.ComboRow({
-            title: 'Task Grouping Mode',
-            model: modeModel,
-            selected: Math.max(0, modeKeys.indexOf(settings.get_string('task-mode'))),
+        const menuGroup = new Adw.PreferencesGroup({
+            title: 'Open-Shell Start Menu',
+            description: 'Right-click any app inside the Start Menu to Pin or Unpin it.',
         });
-        modeRow.connect('notify::selected', () => {
-            settings.set_string('task-mode', modeKeys[modeRow.selected]);
-        });
-        taskGroup.add(modeRow);
+        tasksPage.add(menuGroup);
 
-        const startGroup = new Adw.PreferencesGroup({ title: 'Start Button, Tray & Clock' });
+        addCombo(menuGroup, 'Menu Layout', MENU_LAYOUTS, 'menu-layout');
+        bindSwitch(menuGroup, 'Show User Avatar and Distro Badge', 'show-user-avatar');
+        bindSwitch(menuGroup, 'Show Power Bar (Shutdown, Reboot, Lock, Logoff)', 'show-power-bar');
+
+        const startGroup = new Adw.PreferencesGroup({ title: 'Start Button Customization' });
         tasksPage.add(startGroup);
-
-        const bindSwitch = (group, title, key) => {
-            const row = new Adw.SwitchRow({ title });
-            settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT);
-            group.add(row);
-        };
 
         bindSwitch(startGroup, 'Show Start Button', 'show-start-button');
         bindSwitch(startGroup, 'Open Start Menu with Super (Win) Key', 'override-super-key');
@@ -159,8 +185,53 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
         });
         startGroup.add(startLabelRow);
 
-        bindSwitch(startGroup, 'Show System Tray (Sound, Network, Bluetooth, Power)', 'show-system-tray');
-        bindSwitch(startGroup, 'Show Clock', 'show-clock');
+        const iconTypeRow = addCombo(startGroup, 'Start Button Icon Style', START_ICON_TYPES, 'start-icon-type');
+
+        const customIconRow = new Adw.ActionRow({
+            title: 'Custom Start Icon (.png / .svg)',
+                                                subtitle: settings.get_string('custom-start-icon') || 'No image selected',
+                                                visible: settings.get_string('start-icon-type') === 'custom',
+        });
+        const browseBtn = new Gtk.Button({
+            label: 'Choose Image...',
+            valign: Gtk.Align.CENTER,
+        });
+        browseBtn.connect('clicked', () => {
+            const dialog = new Gtk.FileDialog({ title: 'Select Start Button Icon' });
+            const filter = new Gtk.FileFilter();
+            filter.set_name('Images (PNG, SVG)');
+            filter.add_mime_type('image/png');
+            filter.add_mime_type('image/svg+xml');
+            const filters = new Gio.ListStore({ item_type: Gtk.FileFilter });
+            filters.append(filter);
+            dialog.set_filters(filters);
+
+            dialog.open(window, null, (dlg, res) => {
+                try {
+                    const file = dlg.open_finish(res);
+                    if (file) {
+                        const path = file.get_path();
+                        settings.set_string('custom-start-icon', path);
+                        customIconRow.set_subtitle(path);
+                    }
+                } catch (_e) {
+                    // User cancelled
+                }
+            });
+        });
+        customIconRow.add_suffix(browseBtn);
+        startGroup.add(customIconRow);
+
+        iconTypeRow.connect('notify::selected', () => {
+            customIconRow.visible = settings.get_string('start-icon-type') === 'custom';
+        });
+
+        const taskGroup = new Adw.PreferencesGroup({ title: 'Taskbar, Tray & Clock' });
+        tasksPage.add(taskGroup);
+
+        addCombo(taskGroup, 'Task Grouping Mode', TASK_MODES, 'task-mode');
+        bindSwitch(taskGroup, 'Show System Tray (Sound, Network, Bluetooth, Power)', 'show-system-tray');
+        bindSwitch(taskGroup, 'Show Clock', 'show-clock');
 
         addCuteFooter(tasksPage);
 
@@ -173,6 +244,107 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
         });
         window.add(monitorsPage);
         addCuteHeader(monitorsPage);
+
+        // --- DOCK & LOCK SCREEN PROTECTION ---
+        const dockGroup = new Adw.PreferencesGroup({
+            title: '🌸 Dock and Lock Screen Protection',
+            description: 'Keep USB-C DisplayLink docks and external monitors awake when locking your screen.',
+        });
+        monitorsPage.add(dockGroup);
+
+        const showToast = msg => {
+            window.add_toast(new Adw.Toast({ title: msg, timeout: 3 }));
+        };
+
+        const runAdminCmd = (cmd, onDone) => {
+            try {
+                const proc = Gio.Subprocess.new(
+                    ['pkexec', 'sh', '-c', cmd],
+                    Gio.SubprocessFlags.NONE
+                );
+                proc.wait_check_async(null, (p, res) => {
+                    try {
+                        p.wait_check_finish(res);
+                        onDone(true);
+                    } catch (_e) {
+                        onDone(false);
+                    }
+                });
+            } catch (_e) {
+                onDone(false);
+            }
+        };
+
+        // Switch 1: Prevent DisplayLink USB Sleep (udev rule)
+        const rulePath = '/etc/udev/rules.d/99-displaylink-no-suspend.rules';
+        let udevBusy = false;
+        const usbSleepRow = new Adw.SwitchRow({
+            title: '🔌 Prevent DisplayLink USB Sleep',
+            subtitle: 'Keeps DisplayLink USB-C docks awake so external screens stay connected on lock (asks for admin permission)',
+            active: GLib.file_test(rulePath, GLib.FileTest.EXISTS),
+        });
+        usbSleepRow.connect('notify::active', () => {
+            if (udevBusy) return;
+            const wantOn = usbSleepRow.active;
+            const cmd = wantOn
+                ? `printf '%s\\n' 'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="17e9", ATTR{power/control}="on", ATTR{power/autosuspend}="-1"' > ${rulePath} && udevadm control --reload-rules && udevadm trigger`
+                : `rm -f ${rulePath} && udevadm control --reload-rules && udevadm trigger`;
+
+            udevBusy = true;
+            usbSleepRow.sensitive = false;
+            runAdminCmd(cmd, ok => {
+                const actual = GLib.file_test(rulePath, GLib.FileTest.EXISTS);
+                usbSleepRow.active = actual;
+                usbSleepRow.sensitive = true;
+                udevBusy = false;
+                if (ok) {
+                    showToast(actual ? '✨ DisplayLink USB sleep disabled!' : '🌸 DisplayLink USB sleep restored!');
+                } else {
+                    showToast('Cancelled — no changes made.');
+                }
+            });
+        });
+        dockGroup.add(usbSleepRow);
+
+        // Switch 2: Prevent Screen Blank on Idle (GNOME idle-delay)
+        const sessionSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.session' });
+        const blankRow = new Adw.SwitchRow({
+            title: '🌙 Prevent Screen Blank on Idle',
+            subtitle: 'Stops GNOME from turning off displays while idle or locked. Turning this off restores your previous timer.',
+            active: sessionSettings.get_uint('idle-delay') === 0,
+        });
+        blankRow.connect('notify::active', () => {
+            if (blankRow.active) {
+                const current = sessionSettings.get_uint('idle-delay');
+                if (current > 0) settings.set_int('saved-idle-delay', current);
+                sessionSettings.set_uint('idle-delay', 0);
+                showToast('✨ Screen blanking disabled!');
+            } else {
+                const saved = settings.get_int('saved-idle-delay');
+                sessionSettings.set_uint('idle-delay', saved > 0 ? saved : 300);
+                showToast('🌙 Previous screen blank timer restored!');
+            }
+        });
+        dockGroup.add(blankRow);
+
+        // Action Row: One-Click Wake External Monitors
+        const wakeRow = new Adw.ActionRow({
+            title: '🖥️ Wake External Monitors',
+            subtitle: 'Restarts the DisplayLink driver if your dock ever drops external displays (no unplugging needed!)',
+        });
+        const wakeBtn = new Gtk.Button({
+            label: '✨ Wake Now',
+            valign: Gtk.Align.CENTER,
+        });
+        wakeBtn.connect('clicked', () => {
+            wakeBtn.sensitive = false;
+            runAdminCmd('systemctl restart displaylink-driver.service', ok => {
+                wakeBtn.sensitive = true;
+                showToast(ok ? '✨ DisplayLink monitors woken up!' : 'Could not restart DisplayLink service.');
+            });
+        });
+        wakeRow.add_suffix(wakeBtn);
+        dockGroup.add(wakeRow);
 
         let detected = [];
         try {
@@ -224,6 +396,7 @@ export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
 
             const enableRow = new Adw.SwitchRow({
                 title: 'Show Taskbar on This Screen',
+                subtitle: 'Auto-fallback keeps a taskbar visible on your primary screen when undocked',
                 active: monCfg.enabled,
             });
             enableRow.connect('notify::active', () => {

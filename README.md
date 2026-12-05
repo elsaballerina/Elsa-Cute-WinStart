@@ -1,75 +1,62 @@
-# 🌸 Elsa-Cute-WinStart ✨ 1.0
+# 🌸 Elsa-Cute-WinStart ✨ v2.0
 
-A cute, calm, Windows 98-inspired multi-monitor taskbar and Start Menu extension for **GNOME Shell** (Fedora Workstation / GNOME 47–51).
+A cute, glossy, **Open-Shell & Windows 7-inspired** multi-monitor taskbar and Start Menu for GNOME Shell (46–51) on **Fedora, Ubuntu, and Debian**.
 
-Built from scratch to give you rock-solid per-monitor task routing, eye-friendly pastel and classic themes, and a fast, clutter-free Start Menu.
-
----
-
-## ✨ Features
-
-* **Rock-Solid Multi-Monitor Control:** Anchored to display connector IDs so taskbars stay put when monitors wake or reconnect.
-  * Enable/disable the taskbar independently per monitor.
-  * Set **Bottom** or **Top** position per monitor.
-  * Route tasks per screen: **This Screen Only**, **All Screens**, or **Custom Screen Selection**.
-* **5 Calm, Eye-Friendly Themes:** `Light`, `Dark`, `Sakura Pink`, `Pastel Lavender`, and `Mint Cream`.
-* **3 Panel Styles:** `Classic 98 Bevel`, `Soft Cute`, and `Compact Minimal`.
-* **Flexible Task Modes:** Switch live between **Separate (Classic Win98)**, **Grouped by App**, and **Compact (Icons Only)**.
-* **Built-In Start Menu:** Left-click **Start** for categorized apps and instant live search.
-* **Super (Win) Key Override:** Optional toggle in settings to open the Start Menu directly with the Super/Win key.
-* **Right-Click Start ("Win+X" for Linux):** Quick access to Elsa-Cute-WinStart Settings, Terminal, Files, System Settings, System Monitor, Disks, and Software.
-* **System Tray & Clock:** Native GNOME Quick Settings (Sound, Network, Bluetooth, Power) and Calendar integration.
+Built with 💖 by [Elsa Ballerina](https://elsaballerina.github.io/).
 
 ---
 
-## 📦 Easy Installation (End Users)
+## ✨ What's New in v2.0
 
-1. Download `elsa-cute-winstart@elsaballerina.github.io.shell-extension.zip` from the **[Releases](https://github.com/elsaballerina/Elsa-Cute-WinStart/releases)** page.
-2. Install it with one command:
-   ```bash
-   gnome-extensions install elsa-cute-winstart@elsaballerina.github.io.shell-extension.zip
-   ```
-3. **Log out and log back in** (required on Wayland to load new extensions).
-4. Enable it and open Settings:
-   ```bash
-   gnome-extensions enable elsa-cute-winstart@elsaballerina.github.io
-   gnome-extensions prefs elsa-cute-winstart@elsaballerina.github.io
-   ```
-   *(If user extensions are disabled in GNOME, run `gsettings set org.gnome.shell disable-user-extensions false` first.)*
+* **Open-Shell / Windows 7 Two-Column Start Menu:**
+  * **Left Column:** Pinned Favorites (right-click any app to Pin/Unpin), Quick Launch, **All Programs** toggle, and instant **type-to-search** (press `Super/Win`, start typing right away, and hit `Enter` to launch).
+  * **Right Column:** Linux **User Avatar & Distro Badge**, left-aligned **Places** (*Home, Documents, Downloads, Pictures, Music, System Settings, Terminal, Software, WinStart Settings*), and a 4-button **Power Bar** (*Shutdown, Reboot, Lock, Logoff*) with cute hover labels.
+  * Switchable back to the **Classic Categories** layout anytime in Settings.
+* **Glossy Aero Glass & Pastel Skins:**
+  * 4 new glossy themes (**Aero Glass**, **Win7 Midnight**, **Sakura Gloss**, **Lavender Glass**) alongside the 5 calm v1.0 themes (**Dark**, **Light**, **Sakura Pink**, **Pastel Lavender**, **Mint Cream**).
+  * Live **Glass Opacity** slider, specular highlights, smooth slide/fade animations (respects GNOME Reduced Motion), and 4 panel styles (*Aero Glossy Pill, Soft Cute, Classic 98 Bevel, Compact Minimal*).
+* **Custom Start Button:**
+  * Auto-detects **Fedora, Ubuntu, or Debian** for a native distro logo, or choose the **Glossy Start Orb**, **Cute Blossom 🌸**, default system icon, or **any custom `.png`/`.svg` image**.
+* **Cross-Distro Polish & True Bar Hiding:**
+  * Compatible with **GNOME 46–51** (Fedora Workstation, Ubuntu 24.04/26.04, Debian 13).
+  * Smart app fallbacks (`ptyxis` / `gnome-terminal` / `kgx`, `gnome-software` / `bazaar` / `snap-store`).
+  * Truly hides the default **GNOME Top Bar** and **Ubuntu Built-in Dock** across all monitors, and restores them cleanly when toggled off.
+* **🌸 Dock and Lock Screen Protection (Multi-Monitor):**
+  * **Prevent DisplayLink USB Sleep:** One-click toggle to stop USB-C DisplayLink docks from dropping external monitors when locking the screen.
+  * **Prevent Screen Blank on Idle:** Disables GNOME display blanking and remembers your previous timer to restore it later.
+  * **✨ Wake External Monitors:** One-click button to restart `displaylink-driver.service` without unplugging your dock.
+  * **Auto-Fallback:** Automatically keeps a taskbar visible on your primary screen when undocked.
 
 ---
 
-## 🛠️ Manual Install (From Source)
+## 🚀 Installation
 
 ```bash
-git clone [https://github.com/elsaballerina/Elsa-Cute-WinStart.git](https://github.com/elsaballerina/Elsa-Cute-WinStart.git)
+git clone https://github.com/elsaballerina/Elsa-Cute-WinStart.git
 cd Elsa-Cute-WinStart
-chmod +x install.sh
 ./install.sh
+```
+
+After installing, **log out and log back in** (required on Wayland to load GNOME Shell extensions).
+
+### Open Settings
+```bash
+gnome-extensions prefs elsa-cute-winstart@elsaballerina.github.io
+```
+Or right-click the **Start** button and select **Elsa-Cute-WinStart Settings**.
+
+---
+
+## 🧹 Uninstall
+
+```bash
+cd Elsa-Cute-WinStart
+./uninstall.sh
 ```
 
 ---
 
-## 📸 Screenshots
+## 💜 Credits & License
 
-### Start Menu & Right-Click Menu
-![Start Menu](screenshots/START.png)
-![Right-Click Start Menu](screenshots/Right-Click.png)
-![System Tray](screenshots/SystemTray.png)
-
-### Settings
-![Appearance](screenshots/Appearance.png)
-![Tasks & Start](screenshots/Tasks%20&%20Start.png)
-![Monitors](screenshots/Monitors.png)
-
----
-
-## 📄 License
-
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
-
----
-
-<p align="center">
-  🌸 Made with 💖 by <a href="https://elsaballerina.github.io">Elsa Ballerina</a> 🌸
-</p>
+Created by **Elsa Ballerina** — [https://elsaballerina.github.io/](https://elsaballerina.github.io/)  
+Released under the MIT License.

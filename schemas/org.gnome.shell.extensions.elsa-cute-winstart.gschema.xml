@@ -1,39 +1,59 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
-  <schema id="org.gnome.shell.extensions.elsa-cute-winstart"
-          path="/org/gnome/shell/extensions/elsa-cute-winstart/">
-
+  <schema id="org.gnome.shell.extensions.elsa-cute-winstart" path="/org/gnome/shell/extensions/elsa-cute-winstart/">
     <key name="theme" type="s">
-      <default>'sakura-pink'</default>
+      <default>'aero-glass'</default>
       <summary>Color Theme</summary>
     </key>
 
     <key name="panel-style" type="s">
-      <default>'classic-98'</default>
-      <summary>Panel Shape Style</summary>
+      <default>'aero-gloss'</default>
+      <summary>Panel Style</summary>
     </key>
 
-    <key name="task-mode" type="s">
-      <default>'separate'</default>
-      <summary>Task Display Mode (separate, grouped, compact)</summary>
+    <key name="panel-opacity" type="i">
+      <default>88</default>
+      <summary>Panel and Menu Glass Opacity (Percent)</summary>
+    </key>
+
+    <key name="enable-animations" type="b">
+      <default>true</default>
+      <summary>Enable Smooth Menu Animations</summary>
     </key>
 
     <key name="panel-height" type="i">
-      <default>38</default>
-      <range min="28" max="64"/>
-      <summary>Panel Height in pixels</summary>
+      <default>40</default>
+      <summary>Taskbar Height in px</summary>
     </key>
 
     <key name="icon-size" type="i">
       <default>20</default>
-      <range min="14" max="36"/>
-      <summary>Task Icon Size in pixels</summary>
+      <summary>Icon Size in px</summary>
     </key>
 
     <key name="font-size" type="i">
       <default>11</default>
-      <range min="9" max="18"/>
       <summary>Font Size in pt</summary>
+    </key>
+
+    <key name="hide-top-panel" type="b">
+      <default>false</default>
+      <summary>Hide Default GNOME Top Bar</summary>
+    </key>
+
+    <key name="hide-ubuntu-dock" type="b">
+      <default>false</default>
+      <summary>Hide Ubuntu Built-in Dock</summary>
+    </key>
+
+    <key name="task-mode" type="s">
+      <default>'separate'</default>
+      <summary>Task Grouping Mode</summary>
+    </key>
+
+    <key name="menu-layout" type="s">
+      <default>'win7'</default>
+      <summary>Start Menu Layout (win7 or classic)</summary>
     </key>
 
     <key name="show-start-button" type="b">
@@ -51,9 +71,34 @@
       <summary>Start Button Text</summary>
     </key>
 
+    <key name="start-icon-type" type="s">
+      <default>'distro'</default>
+      <summary>Start Button Icon Style</summary>
+    </key>
+
+    <key name="custom-start-icon" type="s">
+      <default>''</default>
+      <summary>Custom Start Button Image Path</summary>
+    </key>
+
+    <key name="show-user-avatar" type="b">
+      <default>true</default>
+      <summary>Show User Avatar in Win7 Start Menu</summary>
+    </key>
+
+    <key name="show-power-bar" type="b">
+      <default>true</default>
+      <summary>Show Power Controls in Win7 Start Menu</summary>
+    </key>
+
+    <key name="pinned-apps" type="as">
+      <default>[]</default>
+      <summary>Pinned Start Menu Applications</summary>
+    </key>
+
     <key name="show-system-tray" type="b">
       <default>true</default>
-      <summary>Show System Tray (Sound, Network, Bluetooth, Power)</summary>
+      <summary>Show System Tray</summary>
     </key>
 
     <key name="show-clock" type="b">
@@ -61,20 +106,18 @@
       <summary>Show Clock</summary>
     </key>
 
-    <key name="hide-top-panel" type="b">
-      <default>false</default>
-      <summary>Hide Default GNOME Top Bar</summary>
+    <key name="detected-monitors" type="s">
+      <default>'[]'</default>
+      <summary>Detected Monitors JSON</summary>
     </key>
 
     <key name="monitor-config" type="s">
       <default>'{}'</default>
-      <summary>JSON per-monitor configuration keyed by connector name</summary>
+      <summary>Per-Monitor Configuration JSON</summary>
     </key>
-
-    <key name="detected-monitors" type="s">
-      <default>'[]'</default>
-      <summary>JSON list of currently detected monitors written by extension</summary>
+    <key name="saved-idle-delay" type="i">
+      <default>300</default>
+      <summary>Saved GNOME Idle Delay Before Disabling Screen Blank</summary>
     </key>
-
   </schema>
 </schemalist>

@@ -1,54 +1,82 @@
 export const THEMES = {
-    'light': {
-        label: 'Light',
-        base: '#ECEBE8',
-        raised: '#F6F5F2',
-        pressed: '#DCDAD4',
-        text: '#2E3136',
-        accent: '#5B7FA6',
+    'aero-glass': {
+        label: '✨ Aero Glass (Glossy)',
+        panelRgb: '24, 46, 76',
+        menuRgb: '22, 38, 62',
+        isGlossy: true,
+    },
+    'win7-midnight': {
+        label: '🌌 Win7 Midnight (Glossy)',
+        panelRgb: '15, 21, 36',
+        menuRgb: '14, 19, 32',
+        isGlossy: true,
+    },
+    'sakura-gloss': {
+        label: '🌸 Sakura Gloss (Glossy)',
+        panelRgb: '252, 224, 236',
+        menuRgb: '255, 236, 244',
+        isGlossy: true,
+    },
+    'lavender-gloss': {
+        label: '💜 Lavender Glass (Glossy)',
+        panelRgb: '44, 28, 72',
+        menuRgb: '36, 22, 60',
+        isGlossy: true,
     },
     'dark': {
         label: 'Dark',
-        base: '#23262E',
-        raised: '#2D313B',
-        pressed: '#1A1D24',
-        text: '#E2E5EC',
-        accent: '#7E9CD8',
+        panelRgb: '30, 32, 38',
+        menuRgb: '28, 30, 36',
+        isGlossy: false,
     },
-    'sakura-pink': {
+    'light': {
+        label: 'Light',
+        panelRgb: '236, 238, 242',
+        menuRgb: '244, 245, 248',
+        isGlossy: false,
+    },
+    'sakura': {
         label: 'Sakura Pink',
-        base: '#F4E8EB',
-        raised: '#FAF2F4',
-        pressed: '#E5D0D6',
-        text: '#473137',
-        accent: '#C77A92',
+        panelRgb: '248, 226, 235',
+        menuRgb: '252, 236, 242',
+        isGlossy: false,
     },
-    'pastel-lavender': {
+    'lavender': {
         label: 'Pastel Lavender',
-        base: '#EDE9F5',
-        raised: '#F5F2FA',
-        pressed: '#DBD4EA',
-        text: '#363045',
-        accent: '#8A77BF',
+        panelRgb: '234, 228, 248',
+        menuRgb: '242, 238, 252',
+        isGlossy: false,
     },
-    'mint-cream': {
+    'mint': {
         label: 'Mint Cream',
-        base: '#E7F1ED',
-        raised: '#F1F7F5',
-        pressed: '#D3E3DC',
-        text: '#2A3D37',
-        accent: '#5D9C86',
+        panelRgb: '224, 244, 236',
+        menuRgb: '236, 250, 244',
+        isGlossy: false,
     },
 };
 
 export const STYLES = {
-    'classic-98': 'Classic 98 Bevel',
+    'aero-gloss': 'Aero Glossy Pill',
     'soft-cute': 'Soft Cute',
-    'compact-minimal': 'Compact Minimal',
+    'classic98': 'Classic 98 Bevel',
+    'compact': 'Compact Minimal',
 };
 
 export const TASK_MODES = {
     'separate': 'Separate (Classic Win98)',
     'grouped': 'Grouped by App',
     'compact': 'Compact (Icons Only)',
+};
+
+export const MENU_LAYOUTS = {
+    'win7': 'Open-Shell / Windows 7 (Two-Column + Places)',
+    'classic': 'Classic Categories (v1.0)',
+};
+
+export const START_ICON_TYPES = {
+    'distro': 'Auto Distro Logo (Fedora / Ubuntu / Debian)',
+    'orb': 'Glossy Start Orb',
+    'flower': 'Cute Blossom 🌸',
+    'system': 'Default System Icon',
+    'custom': 'Custom Image (.png / .svg)',
 };

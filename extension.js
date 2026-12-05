@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
@@ -9,6 +10,7 @@ import St from 'gi://St';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import { THEMES } from './themes.js';
 
 const APP_CATEGORIES = [
     { id: 'all', label: 'All Apps', match: [] },
@@ -21,12 +23,28 @@ const APP_CATEGORIES = [
 { id: 'system', label: 'System', match: ['System', 'Settings', 'Development'] },
 ];
 
+function detectDistro() {
+    let id = 'linux';
+    let pretty = 'Linux Desktop';
+    try {
+        const [ok, bytes] = GLib.file_get_contents('/etc/os-release');
+        if (ok) {
+            const text = new TextDecoder().decode(bytes);
+            const idMatch = text.match(/^ID=["']?([a-zA-Z0-9_-]+)["']?/m);
+            const nameMatch = text.match(/^PRETTY_NAME=["']?([^"\n]+)["']?/m);
+            if (idMatch) id = idMatch[1].toLowerCase();
+            if (nameMatch) pretty = nameMatch[1];
+        }
+    } catch (_e) {
+        // Fallback to generic Linux
+    }
+    return { id, pretty };
+}
+
 function getConnectorForMonitorIndex(index) {
     try {
         const monitor = Main.layoutManager.monitors[index];
-        if (monitor && monitor.connector) {
-            return monitor.connector;
-        }
+        if (monitor && monitor.connector) return monitor.connector;
     } catch (_e) {
         // Fallback
     }
@@ -41,11 +59,35 @@ function runCommand(cmd) {
     }
 }
 
+function runFirstAvailable(candidates) {
+    for (const cmd of candidates) {
+        const bin = cmd.split(' ')[0];
+        if (GLib.find_program_in_path(bin)) {
+            runCommand(cmd);
+            return;
+        }
+    }
+}
+
+function openDirectory(path) {
+    try {
+        const uri = GLib.filename_to_uri(path, null);
+        Gio.AppInfo.launch_default_for_uri(uri, null);
+    } catch (e) {
+        logError(e, `Elsa-Cute-WinStart failed to open folder: ${path}`);
+    }
+}
+
 export default class ElsaCuteWinStartExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
+        this._distro = detectDistro();
         this._panels = [];
         this._signals = [];
+        this._hiddenDockActors = [];
+        this._hiddenPanelActors = [];
+        this._panelGuardIds = [];
+        this._dockGuardIds = [];
         this._clockTimerId = null;
         this._defaultOverlayKeyId = 0;
         this._customOverlayKeyId = 0;
@@ -54,6 +96,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
         this._appSystem = Shell.AppSystem.get_default();
 
         this._applyTopPanelVisibility();
+        this._applyUbuntuDockVisibility();
         this._rebuildPanels();
         this._applySuperKeyOverride();
         this._startClock();
@@ -64,6 +107,10 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 this._applyTopPanelVisibility();
                 return;
             }
+            if (key === 'hide-ubuntu-dock') {
+                this._applyUbuntuDockVisibility();
+                return;
+            }
             if (key === 'override-super-key') {
                 this._applySuperKeyOverride();
                 return;
@@ -71,7 +118,11 @@ export default class ElsaCuteWinStartExtension extends Extension {
             this._rebuildPanels();
         });
 
-        this._connectSignal(Main.layoutManager, 'monitors-changed', () => this._rebuildPanels());
+        this._connectSignal(Main.layoutManager, 'monitors-changed', () => {
+            this._applyTopPanelVisibility();
+            this._applyUbuntuDockVisibility();
+            this._rebuildPanels();
+        });
         this._connectSignal(global.display, 'window-created', (_d, win) => {
             this._watchWindow(win);
             this._refreshAllTasks();
@@ -89,6 +140,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
     disable() {
         this._removeSuperKeyOverride();
+        this._restoreUbuntuDock();
 
         if (this._clockTimerId) {
             GLib.Source.remove(this._clockTimerId);
@@ -111,11 +163,62 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
         this._destroyPanels();
 
-        if (Main.panel) {
-            Main.panel.show();
+        this._restoreTopPanel();
+        this._settings = null;
+    }
+
+    _applyUbuntuDockVisibility() {
+        this._restoreUbuntuDock();
+        if (!this._settings.get_boolean('hide-ubuntu-dock')) return;
+
+        const candidates = new Set();
+        const tracked = Main.layoutManager?._chrome?._trackedActors
+            || Main.layoutManager?._trackedActors
+            || [];
+        for (const child of tracked) {
+            const actor = child?.actor || child;
+            if (actor) candidates.add(actor);
+        }
+        for (const child of Main.uiGroup.get_children()) {
+            if (child) candidates.add(child);
         }
 
-        this._settings = null;
+        for (const actor of candidates) {
+            const name = (actor.name || '').toLowerCase();
+            const cls = (actor.style_class || '').toLowerCase();
+            if (cls.includes('ecws-')) continue;
+            if (
+                name.includes('dashtodock') || cls.includes('dashtodock') ||
+                name.includes('ubuntu-dock') || cls.includes('ubuntu-dock') ||
+                name.includes('dash-to-dock') || cls.includes('dash-to-dock') ||
+                name.includes('dash-to-panel') || cls.includes('dash-to-panel')
+            ) {
+                this._hiddenDockActors.push(actor);
+                actor.opacity = 0;
+                actor.hide();
+                const id = actor.connect('notify::visible', () => {
+                    if (this._settings?.get_boolean('hide-ubuntu-dock') && actor.visible) {
+                        actor.opacity = 0;
+                        actor.hide();
+                    }
+                });
+                this._dockGuardIds.push({ actor, id });
+            }
+        }
+    }
+
+    _restoreUbuntuDock() {
+        for (const { actor, id } of this._dockGuardIds || []) {
+            try { actor.disconnect(id); } catch (_e) {}
+        }
+        this._dockGuardIds = [];
+        for (const actor of this._hiddenDockActors || []) {
+            try {
+                actor.opacity = 255;
+                actor.show();
+            } catch (_e) {}
+        }
+        this._hiddenDockActors = [];
     }
 
     _applySuperKeyOverride() {
@@ -149,11 +252,9 @@ export default class ElsaCuteWinStartExtension extends Extension {
     _toggleActiveStartMenu() {
         const currentMon = global.display.get_current_monitor();
         let target = this._panels.find(p => p.monitorIndex === currentMon && p.startMenu);
+        if (!target) target = this._panels.find(p => p.startMenu);
+
         if (!target) {
-            target = this._panels.find(p => p.startMenu);
-        }
-        if (!target) {
-            // Failsafe: never leave Super/Win as a dead key
             Main.overview.toggle();
             return;
         }
@@ -179,12 +280,51 @@ export default class ElsaCuteWinStartExtension extends Extension {
     }
 
     _applyTopPanelVisibility() {
-        if (!Main.panel) return;
-        if (this._settings.get_boolean('hide-top-panel')) {
-            Main.panel.hide();
-        } else {
-            Main.panel.show();
+        this._restoreTopPanel();
+        if (!this._settings.get_boolean('hide-top-panel')) return;
+
+        const targets = new Set();
+        if (Main.layoutManager?.panelBox) targets.add(Main.layoutManager.panelBox);
+        if (Main.panel) targets.add(Main.panel);
+
+        for (const child of Main.uiGroup.get_children()) {
+            const name = (child.name || '').toLowerCase();
+            const cls = (child.style_class || '').toLowerCase();
+            if (cls.includes('ecws-')) continue;
+            if (name === 'panelbox' || cls.includes('panel-box')) {
+                targets.add(child);
+            }
         }
+
+        for (const actor of targets) {
+            this._hiddenPanelActors.push(actor);
+            actor.set_height(0);
+            actor.opacity = 0;
+            actor.hide();
+            const id = actor.connect('notify::visible', () => {
+                if (this._settings?.get_boolean('hide-top-panel') && actor.visible) {
+                    actor.set_height(0);
+                    actor.opacity = 0;
+                    actor.hide();
+                }
+            });
+            this._panelGuardIds.push({ actor, id });
+        }
+    }
+
+    _restoreTopPanel() {
+        for (const { actor, id } of this._panelGuardIds || []) {
+            try { actor.disconnect(id); } catch (_e) {}
+        }
+        this._panelGuardIds = [];
+        for (const actor of this._hiddenPanelActors || []) {
+            try {
+                actor.set_height(-1);
+                actor.opacity = 255;
+                actor.show();
+            } catch (_e) {}
+        }
+        this._hiddenPanelActors = [];
     }
 
     _getMonitorConfigs() {
@@ -193,6 +333,17 @@ export default class ElsaCuteWinStartExtension extends Extension {
         } catch (_e) {
             return {};
         }
+    }
+
+    _getPinnedApps() {
+        return this._settings.get_strv('pinned-apps') || [];
+    }
+
+    _togglePinApp(appId) {
+        const pinned = new Set(this._getPinnedApps());
+        if (pinned.has(appId)) pinned.delete(appId);
+        else pinned.add(appId);
+        this._settings.set_strv('pinned-apps', Array.from(pinned));
     }
 
     _publishDetectedMonitors() {
@@ -212,38 +363,460 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
     _destroyPanels() {
         for (const panelObj of this._panels) {
-            for (const menu of panelObj.menus) {
-                menu.destroy();
-            }
-            for (const menu of panelObj.staticMenus) {
-                menu.destroy();
-            }
+            for (const menu of panelObj.menus) menu.destroy();
+            for (const menu of panelObj.staticMenus) menu.destroy();
             Main.layoutManager.removeChrome(panelObj.container);
+            if (panelObj.menuAnchor) panelObj.menuAnchor.destroy();
             panelObj.container.destroy();
         }
         this._panels = [];
     }
 
-    _buildStartMenu(startBtn, position, theme) {
+    _createStartIconWidget(iconSize) {
+        const type = this._settings.get_string('start-icon-type');
+
+        if (type === 'flower') {
+            return new St.Label({
+                text: '🌸',
+                y_align: Clutter.ActorAlign.CENTER,
+                style: `font-size: ${Math.max(14, iconSize - 2)}px;`,
+            });
+        }
+
+        if (type === 'orb') {
+            const orb = new St.Bin({
+                style_class: 'ecws-orb',
+                y_align: Clutter.ActorAlign.CENTER,
+                child: new St.Icon({
+                    icon_name: 'start-here-symbolic',
+                    icon_size: Math.max(12, iconSize - 6),
+                                   style: 'color: #ffffff;',
+                }),
+            });
+            return orb;
+        }
+
+        if (type === 'custom') {
+            const path = (this._settings.get_string('custom-start-icon') || '').trim();
+            if (path.length > 0 && GLib.file_test(path, GLib.FileTest.EXISTS)) {
+                const fileIcon = Gio.FileIcon.new(Gio.File.new_for_path(path));
+                return new St.Icon({ gicon: fileIcon, icon_size: iconSize });
+            }
+        }
+
+        if (type === 'distro') {
+            const candidates = [];
+            if (this._distro.id === 'fedora') candidates.push('fedora-logo-icon', 'distributor-logo-fedora');
+            else if (this._distro.id === 'ubuntu') candidates.push('ubuntu-logo-icon', 'distributor-logo-ubuntu');
+            else if (this._distro.id === 'debian') candidates.push('debian-swirl', 'distributor-logo-debian');
+            candidates.push('distributor-logo', 'distributor-logo-symbolic', 'start-here-symbolic');
+
+            return new St.Icon({
+                gicon: Gio.ThemedIcon.new_from_names(candidates),
+                               icon_size: iconSize,
+            });
+        }
+
+        return new St.Icon({
+            icon_name: 'start-here-symbolic',
+            icon_size: iconSize,
+        });
+    }
+
+    _createUserAvatarIcon() {
+        const username = GLib.get_user_name();
+        const paths = [
+            `/var/lib/AccountsService/icons/${username}`,
+            GLib.build_filenamev([GLib.get_home_dir(), '.face']),
+        ];
+        for (const p of paths) {
+            if (GLib.file_test(p, GLib.FileTest.EXISTS)) {
+                return new St.Icon({
+                    gicon: Gio.FileIcon.new(Gio.File.new_for_path(p)),
+                                   icon_size: 40,
+                });
+            }
+        }
+        return new St.Icon({
+            icon_name: 'avatar-default-symbolic',
+            icon_size: 32,
+        });
+    }
+
+    _animateMenuOpen(menuActor, position) {
+        if (!this._settings.get_boolean('enable-animations')) return;
+        if (!St.Settings.get().enable_animations) return;
+
+        menuActor.opacity = 0;
+        menuActor.translation_y = position === 'top' ? -14 : 14;
+        menuActor.ease({
+            opacity: 255,
+            translation_y: 0,
+            duration: 180,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+    }
+
+    _makeAppButton(appInfo, menu, isPinned, onPinChanged) {
+        const name = appInfo.get_display_name() || appInfo.get_name() || '';
+        const appId = appInfo.get_id();
+
+        const btn = new St.Button({
+            style_class: 'ecws-app-item',
+            reactive: true,
+            track_hover: true,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+        });
+
+        const row = new St.BoxLayout({
+            style: 'spacing: 8px;',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+        });
+
+        const icon = appInfo.get_icon();
+        if (icon) row.add_child(new St.Icon({ gicon: icon, icon_size: 22 }));
+
+        const lbl = new St.Label({
+            text: name,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        row.add_child(lbl);
+
+        if (isPinned) {
+            row.add_child(new St.Label({
+                text: '📌',
+                style_class: 'ecws-pin-badge',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+        }
+
+        btn.set_child(row);
+
+        btn.connect('button-press-event', (_actor, event) => {
+            const button = event.get_button();
+            if (button === 3) {
+                this._togglePinApp(appId);
+                if (onPinChanged) onPinChanged();
+                return Clutter.EVENT_STOP;
+            }
+            if (button === 1) {
+                menu.close();
+                const shellApp = this._appSystem.lookup_app(appId);
+                if (shellApp) shellApp.activate();
+                else appInfo.launch([], null);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        return btn;
+    }
+
+    _buildStartMenu(startBtn, position, themeKey) {
+        const layout = this._settings.get_string('menu-layout');
         const side = position === 'top' ? St.Side.TOP : St.Side.BOTTOM;
+        const themeDef = THEMES[themeKey] || THEMES['aero-glass'];
+        const alpha = Math.max(0.45, Math.min(1.0, this._settings.get_int('panel-opacity') / 100));
+
         const menu = new PopupMenu.PopupMenu(startBtn, 0.0, side);
-        menu.actor.add_style_class_name(`theme-${theme}`);
+        menu.actor.add_style_class_name('ecws-menu-popup');
+        menu.actor.add_style_class_name(`theme-${themeKey}`);
+        menu.box.set_style(`background-color: rgba(${themeDef.menuRgb}, ${alpha});`);
         Main.uiGroup.add_child(menu.actor);
         menu.actor.hide();
 
         const rootItem = new PopupMenu.PopupBaseMenuItem({
             reactive: false,
             can_focus: false,
+            style_class: 'ecws-menu-root',
         });
         menu.addMenuItem(rootItem);
 
+        if (layout === 'win7') {
+            this._populateWin7Menu(rootItem, menu, position);
+        } else {
+            this._populateClassicMenu(rootItem, menu, position);
+        }
+
+        return menu;
+    }
+
+    _populateWin7Menu(rootItem, menu, position) {
+        const shellBox = new St.BoxLayout({ style_class: 'ecws-win7-shell' });
+        rootItem.add_child(shellBox);
+
+        // --- LEFT COLUMN: PINNED / ALL PROGRAMS + SEARCH ---
+        const leftCol = new St.BoxLayout({
+            style_class: 'ecws-win7-left',
+            orientation: Clutter.Orientation.VERTICAL,
+            y_expand: true,
+        });
+        shellBox.add_child(leftCol);
+
+        const appsScroll = new St.ScrollView({
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            x_expand: true,
+            y_expand: true,
+        });
+        const appsList = new St.BoxLayout({
+            style_class: 'ecws-apps-list',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+        });
+        appsScroll.add_child(appsList);
+        leftCol.add_child(appsScroll);
+
+        let showAllPrograms = false;
+        const toggleBtn = new St.Button({
+            style_class: 'ecws-all-programs-btn',
+            reactive: true,
+            track_hover: true,
+            x_expand: true,
+        });
+        const toggleLbl = new St.Label({
+            text: '▸ All Programs',
+            x_align: Clutter.ActorAlign.START,
+        });
+        toggleBtn.set_child(toggleLbl);
+        leftCol.add_child(toggleBtn);
+
+        const searchEntry = new St.Entry({
+            style_class: 'ecws-search-entry',
+            hint_text: 'Search programs...',
+            can_focus: true,
+            x_expand: true,
+        });
+        leftCol.add_child(searchEntry);
+
+        let topMatch = null;
+        const populateLeft = () => {
+            appsList.destroy_all_children();
+            topMatch = null;
+            const query = searchEntry.get_text().trim().toLowerCase();
+            const pinnedIds = this._getPinnedApps();
+            const pinnedSet = new Set(pinnedIds);
+
+            const allApps = this._appSystem.get_installed()
+            .filter(info => info.should_show())
+            .sort((a, b) => (a.get_display_name() || '').localeCompare(b.get_display_name() || ''));
+
+            if (query.length > 0) {
+                toggleBtn.hide();
+                const matches = allApps.filter(info => {
+                    const n = (info.get_display_name() || '').toLowerCase();
+                    const d = (info.get_description() || '').toLowerCase();
+                    return n.includes(query) || d.includes(query);
+                });
+                topMatch = matches.length > 0 ? matches[0] : null;
+                for (const appInfo of matches) {
+                    appsList.add_child(this._makeAppButton(appInfo, menu, pinnedSet.has(appInfo.get_id()), populateLeft));
+                }
+                return;
+            }
+
+            toggleBtn.show();
+
+            if (showAllPrograms) {
+                toggleLbl.set_text('◂ Back to Pinned');
+                appsList.add_child(new St.Label({
+                    text: 'ALL PROGRAMS (Right-click to Pin)',
+                                                style_class: 'ecws-section-label',
+                }));
+                for (const appInfo of allApps) {
+                    appsList.add_child(this._makeAppButton(appInfo, menu, pinnedSet.has(appInfo.get_id()), populateLeft));
+                }
+            } else {
+                toggleLbl.set_text('▸ All Programs');
+
+                const pinnedApps = pinnedIds
+                .map(id => allApps.find(a => a.get_id() === id))
+                .filter(Boolean);
+
+                if (pinnedApps.length > 0) {
+                    appsList.add_child(new St.Label({
+                        text: 'PINNED (Right-click to Unpin)',
+                                                    style_class: 'ecws-section-label',
+                    }));
+                    for (const appInfo of pinnedApps) {
+                        appsList.add_child(this._makeAppButton(appInfo, menu, true, populateLeft));
+                    }
+                    appsList.add_child(new St.Widget({ style_class: 'ecws-places-sep' }));
+                }
+
+                appsList.add_child(new St.Label({
+                    text: 'QUICK LAUNCH (Right-click to Pin)',
+                                                style_class: 'ecws-section-label',
+                }));
+                const quickApps = allApps.filter(a => !pinnedSet.has(a.get_id())).slice(0, 12);
+                for (const appInfo of quickApps) {
+                    appsList.add_child(this._makeAppButton(appInfo, menu, false, populateLeft));
+                }
+            }
+        };
+
+        toggleBtn.connect('clicked', () => {
+            showAllPrograms = !showAllPrograms;
+            populateLeft();
+        });
+
+        searchEntry.clutter_text.connect('text-changed', () => populateLeft());
+        searchEntry.clutter_text.connect('activate', () => {
+            if (!topMatch) return;
+            menu.close();
+            const shellApp = this._appSystem.lookup_app(topMatch.get_id());
+            if (shellApp) shellApp.activate();
+            else topMatch.launch([], null);
+        });
+        searchEntry.clutter_text.connect('key-press-event', (_actor, event) => {
+            if (event.get_key_symbol() === Clutter.KEY_Escape) {
+                menu.close();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        // --- RIGHT COLUMN: USER AVATAR + PLACES + POWER BAR ---
+        const rightCol = new St.BoxLayout({
+            style_class: 'ecws-win7-right',
+            orientation: Clutter.Orientation.VERTICAL,
+            y_expand: true,
+        });
+        shellBox.add_child(rightCol);
+
+        if (this._settings.get_boolean('show-user-avatar')) {
+            const userCard = new St.BoxLayout({ style_class: 'ecws-user-card' });
+            const avatarBin = new St.Bin({
+                style_class: 'ecws-avatar-frame',
+                child: this._createUserAvatarIcon(),
+            });
+            const userText = new St.BoxLayout({
+                orientation: Clutter.Orientation.VERTICAL,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            userText.add_child(new St.Label({
+                text: GLib.get_real_name() || GLib.get_user_name(),
+                                            style_class: 'ecws-user-name',
+            }));
+            userText.add_child(new St.Label({
+                text: this._distro.pretty.split('(')[0].trim(),
+                                            style_class: 'ecws-user-distro',
+            }));
+            userCard.add_child(avatarBin);
+            userCard.add_child(userText);
+            rightCol.add_child(userCard);
+        }
+
+        const addPlace = (label, iconName, callback) => {
+            const btn = new St.Button({
+                style_class: 'ecws-place-item',
+                reactive: true,
+                track_hover: true,
+                x_expand: true,
+                x_align: Clutter.ActorAlign.FILL,
+            });
+            const row = new St.BoxLayout({ style: 'spacing: 8px;', x_expand: true, x_align: Clutter.ActorAlign.START });
+            row.add_child(new St.Icon({ icon_name: iconName, icon_size: 18 }));
+            row.add_child(new St.Label({ text: label, y_align: Clutter.ActorAlign.CENTER }));
+            btn.set_child(row);
+            btn.connect('clicked', () => {
+                menu.close();
+                callback();
+            });
+            rightCol.add_child(btn);
+        };
+
+        const home = GLib.get_home_dir();
+        addPlace('Home', 'user-home-symbolic', () => openDirectory(home));
+        addPlace('Documents', 'folder-documents-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || home));
+        addPlace('Downloads', 'folder-download-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || home));
+        addPlace('Pictures', 'folder-pictures-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) || home));
+        addPlace('Music', 'folder-music-symbolic', () => openDirectory(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) || home));
+
+        rightCol.add_child(new St.Widget({ style_class: 'ecws-places-sep' }));
+
+        addPlace('System Settings', 'emblem-system-symbolic', () => runFirstAvailable(['gnome-control-center']));
+        addPlace('Terminal', 'utilities-terminal-symbolic', () => runFirstAvailable(['ptyxis', 'gnome-terminal', 'kgx', 'x-terminal-emulator']));
+        addPlace('Software', 'system-software-install-symbolic', () => runFirstAvailable(['gnome-software', 'bazaar', 'snap-store']));
+        addPlace('WinStart Settings', 'preferences-desktop-symbolic', () => this.openPreferences());
+
+        // Spacer pushes Power Bar cleanly to the bottom
+        rightCol.add_child(new St.Widget({ y_expand: true }));
+
+        if (this._settings.get_boolean('show-power-bar')) {
+            const powerTooltip = new St.Label({
+                text: ' ',
+                style_class: 'ecws-power-tooltip',
+                x_expand: true,
+                x_align: Clutter.ActorAlign.CENTER,
+            });
+            rightCol.add_child(powerTooltip);
+
+            const powerBar = new St.BoxLayout({ style_class: 'ecws-power-bar' });
+            const addPower = (iconName, hoverText, action) => {
+                const btn = new St.Button({
+                    style_class: 'ecws-power-btn',
+                    reactive: true,
+                    track_hover: true,
+                    x_expand: true,
+                    accessible_name: hoverText,
+                });
+                btn.set_child(new St.Icon({ icon_name: iconName, icon_size: 16 }));
+                btn.connect('notify::hover', () => {
+                    if (btn.hover) {
+                        powerTooltip.set_text(hoverText);
+                        powerTooltip.add_style_class_name('visible');
+                    } else {
+                        powerTooltip.set_text(' ');
+                        powerTooltip.remove_style_class_name('visible');
+                    }
+                });
+                btn.connect('clicked', () => {
+                    menu.close();
+                    action();
+                });
+                powerBar.add_child(btn);
+            };
+
+            addPower('system-shutdown-symbolic', '⏻ Shutdown', () => runCommand('gnome-session-quit --power-off'));
+            addPower('system-reboot-symbolic', '🔄 Reboot', () => runCommand('gnome-session-quit --reboot'));
+            addPower('system-lock-screen-symbolic', '🔒 Lock', () => {
+                if (Main.screenShield) Main.screenShield.lock(true);
+                else runCommand('loginctl lock-session');
+            });
+            addPower('system-log-out-symbolic', '🚪 Logoff', () => runCommand('gnome-session-quit --logout'));
+            rightCol.add_child(powerBar);
+        }
+
+        menu.connect('open-state-changed', (_m, isOpen) => {
+            if (isOpen) {
+                showAllPrograms = false;
+                searchEntry.set_text('');
+                populateLeft();
+                this._animateMenuOpen(menu.actor, position);
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, () => {
+                    if (menu.isOpen) {
+                        searchEntry.grab_key_focus();
+                        global.stage.set_key_focus(searchEntry.clutter_text);
+                    }
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+        });
+    }
+
+    _populateClassicMenu(rootItem, menu, position) {
         const mainBox = new St.BoxLayout({
             style_class: 'ecws-start-menu-box',
             orientation: Clutter.Orientation.VERTICAL,
         });
         rootItem.add_child(mainBox);
 
-        // 1. Live Search Entry
         const searchEntry = new St.Entry({
             style_class: 'ecws-search-entry',
             hint_text: 'Search apps...',
@@ -252,7 +825,6 @@ export default class ElsaCuteWinStartExtension extends Extension {
         });
         mainBox.add_child(searchEntry);
 
-        // 2. Two Columns: Categories + Scrollable Apps
         const columnsBox = new St.BoxLayout({
             style_class: 'ecws-menu-columns',
             y_expand: true,
@@ -266,7 +838,6 @@ export default class ElsaCuteWinStartExtension extends Extension {
         columnsBox.add_child(catCol);
 
         const appsScroll = new St.ScrollView({
-            style_class: 'ecws-apps-scroll',
             hscrollbar_policy: St.PolicyType.NEVER,
             vscrollbar_policy: St.PolicyType.AUTOMATIC,
             x_expand: true,
@@ -283,10 +854,13 @@ export default class ElsaCuteWinStartExtension extends Extension {
         let selectedCategory = 'all';
         const catButtons = new Map();
 
+        let topMatch = null;
         const populateApps = () => {
             appsList.destroy_all_children();
+            topMatch = null;
             const query = searchEntry.get_text().trim().toLowerCase();
             const catObj = APP_CATEGORIES.find(c => c.id === selectedCategory);
+            const pinnedSet = new Set(this._getPinnedApps());
             const allApps = this._appSystem.get_installed()
             .filter(info => info.should_show())
             .sort((a, b) => (a.get_display_name() || '').localeCompare(b.get_display_name() || ''));
@@ -296,49 +870,14 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 const desc = appInfo.get_description() || '';
 
                 if (query.length > 0) {
-                    if (!name.toLowerCase().includes(query) && !desc.toLowerCase().includes(query)) {
-                        continue;
-                    }
+                    if (!name.toLowerCase().includes(query) && !desc.toLowerCase().includes(query)) continue;
                 } else if (catObj && catObj.match.length > 0) {
                     const cats = (appInfo.get_categories() || '').split(';');
-                    if (!catObj.match.some(m => cats.includes(m))) {
-                        continue;
-                    }
+                    if (!catObj.match.some(m => cats.includes(m))) continue;
                 }
 
-                const btn = new St.Button({
-                    style_class: 'ecws-app-item',
-                    reactive: true,
-                    track_hover: true,
-                    x_expand: true,
-                    x_align: Clutter.ActorAlign.FILL,
-                });
-                const row = new St.BoxLayout({
-                    style: 'spacing: 8px;',
-                    x_expand: true,
-                    x_align: Clutter.ActorAlign.START,
-                });
-                const icon = appInfo.get_icon();
-                if (icon) {
-                    row.add_child(new St.Icon({ gicon: icon, icon_size: 22 }));
-                }
-                const lbl = new St.Label({
-                    text: name,
-                    x_align: Clutter.ActorAlign.START,
-                    y_align: Clutter.ActorAlign.CENTER,
-                });
-                lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-                row.add_child(lbl);
-                btn.set_child(row);
-
-                btn.connect('clicked', () => {
-                    menu.close();
-                    const shellApp = this._appSystem.lookup_app(appInfo.get_id());
-                    if (shellApp) shellApp.activate();
-                    else appInfo.launch([], null);
-                });
-
-                    appsList.add_child(btn);
+                if (query.length > 0 && !topMatch) topMatch = appInfo;
+                appsList.add_child(this._makeAppButton(appInfo, menu, pinnedSet.has(appInfo.get_id()), populateApps));
             }
         };
 
@@ -368,6 +907,13 @@ export default class ElsaCuteWinStartExtension extends Extension {
         }
 
         searchEntry.clutter_text.connect('text-changed', () => populateApps());
+        searchEntry.clutter_text.connect('activate', () => {
+            if (!topMatch) return;
+            menu.close();
+            const shellApp = this._appSystem.lookup_app(topMatch.get_id());
+            if (shellApp) shellApp.activate();
+            else topMatch.launch([], null);
+        });
         searchEntry.clutter_text.connect('key-press-event', (_actor, event) => {
             if (event.get_key_symbol() === Clutter.KEY_Escape) {
                 menu.close();
@@ -380,11 +926,16 @@ export default class ElsaCuteWinStartExtension extends Extension {
             if (isOpen) {
                 searchEntry.set_text('');
                 populateApps();
-                global.stage.set_key_focus(searchEntry.clutter_text);
+                this._animateMenuOpen(menu.actor, position);
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, () => {
+                    if (menu.isOpen) {
+                        searchEntry.grab_key_focus();
+                        global.stage.set_key_focus(searchEntry.clutter_text);
+                    }
+                    return GLib.SOURCE_REMOVE;
+                });
             }
         });
-
-        return menu;
     }
 
     _buildRightClickStartMenu(startBtn, position) {
@@ -404,12 +955,12 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
         addEntry('Elsa-Cute-WinStart Settings', () => this.openPreferences());
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        addEntry('Terminal', () => runCommand('sh -c "ptyxis || gnome-terminal || kgx"'));
-        addEntry('Files', () => runCommand('nautilus'));
-        addEntry('System Settings', () => runCommand('gnome-control-center'));
-        addEntry('System Monitor', () => runCommand('gnome-system-monitor'));
-        addEntry('Disks', () => runCommand('gnome-disks'));
-        addEntry('Software', () => runCommand('gnome-software'));
+        addEntry('Terminal', () => runFirstAvailable(['ptyxis', 'gnome-terminal', 'kgx', 'x-terminal-emulator']));
+        addEntry('Files', () => runFirstAvailable(['nautilus', 'nemo', 'thunar']));
+        addEntry('System Settings', () => runFirstAvailable(['gnome-control-center']));
+        addEntry('System Monitor', () => runFirstAvailable(['gnome-system-monitor']));
+        addEntry('Disks', () => runFirstAvailable(['gnome-disks']));
+        addEntry('Software', () => runFirstAvailable(['gnome-software', 'bazaar', 'snap-store']));
 
         return menu;
     }
@@ -419,8 +970,10 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
         const detected = this._publishDetectedMonitors();
         const configs = this._getMonitorConfigs();
-        const theme = this._settings.get_string('theme');
+        const themeKey = this._settings.get_string('theme');
+        const themeDef = THEMES[themeKey] || THEMES['aero-glass'];
         const style = this._settings.get_string('panel-style');
+        const opacity = Math.max(0.4, Math.min(1.0, this._settings.get_int('panel-opacity') / 100));
         const height = this._settings.get_int('panel-height');
         const fontSize = this._settings.get_int('font-size');
         const iconSize = this._settings.get_int('icon-size');
@@ -429,9 +982,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
         const showTray = this._settings.get_boolean('show-system-tray');
         const showClock = this._settings.get_boolean('show-clock');
 
-        // Auto-fallback: if only 1 screen is active, or if none of the active screens
-        // have a taskbar enabled, force the taskbar onto the primary screen so the user
-        // is never left without a taskbar or Start Menu.
+        // Auto-fallback: never leave the user without a taskbar when undocked
         const anyEnabled = detected.some(monInfo => {
             const cfg = configs[monInfo.connector];
             return cfg ? cfg.enabled !== false : true;
@@ -451,34 +1002,31 @@ export default class ElsaCuteWinStartExtension extends Extension {
 
             const isFallback = monInfo.index === fallbackIndex;
             if (!cfg.enabled && !isFallback) continue;
-
-            // When falling back onto a screen that was disabled while docked,
-            // show tasks from all screens so no open windows are hidden.
-            if (isFallback && !cfg.enabled) {
-                cfg.taskSource = 'all';
-            }
+            if (isFallback && !cfg.enabled) cfg.taskSource = 'all';
 
             const monitor = Main.layoutManager.monitors[monInfo.index];
-            const yPos = cfg.position === 'top'
-            ? monitor.y
-            : monitor.y + monitor.height - height;
+            const yPos = cfg.position === 'top' ? monitor.y : monitor.y + monitor.height - height;
+
+            const glossHighlight = themeDef.isGlossy
+            ? ' box-shadow: inset 0 1px 0 rgba(255,255,255,0.42), 0 -2px 14px rgba(0,0,0,0.32);'
+            : '';
 
             const container = new St.BoxLayout({
-                style_class: `ecws-panel theme-${theme} style-${style}`,
+                style_class: `ecws-panel theme-${themeKey} style-${style}`,
                 x: monitor.x,
                 y: yPos,
                 width: monitor.width,
                 height: height,
                 reactive: true,
-                style: `font-size: ${fontSize}pt;`,
+                style: `font-size: ${fontSize}pt; background-color: rgba(${themeDef.panelRgb}, ${opacity});${glossHighlight}`,
             });
 
             const staticMenus = [];
             const menuManager = new PopupMenu.PopupMenuManager(container);
             let startMenu = null;
+            let menuAnchor = null;
             let rightMenu = null;
 
-            // Start Button (Left-Click: Custom Start Menu | Right-Click: Win+X Linux Menu)
             if (showStart) {
                 const startBtn = new St.Button({
                     style_class: 'ecws-start-button',
@@ -488,10 +1036,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
                     y_align: Clutter.ActorAlign.CENTER,
                 });
                 const startBox = new St.BoxLayout({ style: 'spacing: 6px;' });
-                startBox.add_child(new St.Icon({
-                    icon_name: 'start-here-symbolic',
-                    icon_size: iconSize,
-                }));
+                startBox.add_child(this._createStartIconWidget(iconSize));
                 if (startLabel.trim().length > 0) {
                     startBox.add_child(new St.Label({
                         text: startLabel,
@@ -500,7 +1045,15 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 }
                 startBtn.set_child(startBox);
 
-                startMenu = this._buildStartMenu(startBtn, cfg.position, theme);
+                menuAnchor = new St.Widget({
+                    x: monitor.x,
+                    y: yPos,
+                    width: 1,
+                    height: height,
+                    reactive: false,
+                });
+                Main.uiGroup.add_child(menuAnchor);
+                startMenu = this._buildStartMenu(menuAnchor, cfg.position, themeKey);
                 rightMenu = this._buildRightClickStartMenu(startBtn, cfg.position);
                 staticMenus.push(startMenu, rightMenu);
                 menuManager.addMenu(startMenu);
@@ -524,7 +1077,6 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 container.add_child(startBtn);
             }
 
-            // Taskbar Box
             const tasksBox = new St.BoxLayout({
                 style_class: 'ecws-tasks-box',
                 x_expand: true,
@@ -532,7 +1084,6 @@ export default class ElsaCuteWinStartExtension extends Extension {
             });
             container.add_child(tasksBox);
 
-            // System Tray (Sound, Network, Bluetooth, Battery -> opens GNOME Quick Settings)
             if (showTray) {
                 const trayBtn = new St.Button({
                     style_class: 'ecws-button ecws-tray',
@@ -556,7 +1107,6 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 container.add_child(trayBtn);
             }
 
-            // Clock
             let clockLabel = null;
             if (showClock) {
                 const clockBtn = new St.Button({
@@ -591,6 +1141,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 tasksBox,
                 clockLabel,
                 startMenu,
+                menuAnchor,
                 rightMenu,
                 menus: [],
                 staticMenus,
@@ -633,9 +1184,7 @@ export default class ElsaCuteWinStartExtension extends Extension {
         const focusWin = global.display.focus_window;
 
         for (const panelObj of this._panels) {
-            for (const menu of panelObj.menus) {
-                menu.destroy();
-            }
+            for (const menu of panelObj.menus) menu.destroy();
             panelObj.menus = [];
             panelObj.tasksBox.destroy_all_children();
 
