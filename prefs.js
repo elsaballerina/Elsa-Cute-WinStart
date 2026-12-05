@@ -10,7 +10,7 @@ function addCuteHeader(page) {
     const group = new Adw.PreferencesGroup();
     const label = new Gtk.Label({
         use_markup: true,
-        label: '<span size="x-large" weight="bold">🌸 Elsa-Cute-WinStart ✨ v2.0</span>',
+        label: '<span size="x-large" weight="bold">🌸 Elsa-Cute-WinStart ✨ v3.0</span>',
         halign: Gtk.Align.CENTER,
         margin_top: 4,
         margin_bottom: 4,
@@ -35,7 +35,7 @@ function addCuteFooter(page) {
 export default class ElsaCuteWinStartPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window.set_title('🌸 Elsa-Cute-WinStart ✨ v2.0');
+        window.set_title('🌸 Elsa-Cute-WinStart ✨ v3.0');
         window.set_default_size(680, 660);
 
         const bindSwitch = (group, title, key, subtitle = null) => {
