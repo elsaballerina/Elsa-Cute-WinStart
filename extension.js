@@ -98,6 +98,28 @@ export default class ElsaCuteWinStartExtension extends Extension {
     }
 
     enable() {
+        // Keep taskbar visible over fullscreen while Quick Settings or Calendar is open
+        this._fullscreenMenuSignals = [];
+        for (const sysMenu of [Main.panel?.statusArea?.quickSettings?.menu, Main.panel?.statusArea?.dateMenu?.menu]) {
+            if (sysMenu) {
+                const sigId = sysMenu.connect('open-state-changed', () => this._scheduleFullscreenRevealSync());
+                this._fullscreenMenuSignals.push({ obj: sysMenu, id: sigId });
+            }
+        }
+
+        // Prevent GNOME top-bar hover-switching from hijacking Quick Settings with Calendar
+        const panelMgr = Main.panel?.menuManager;
+        if (panelMgr) {
+            if (typeof panelMgr._changeMenu === 'function' && !this._origPanelChangeMenu) {
+                this._origPanelChangeMenu = panelMgr._changeMenu;
+                panelMgr._changeMenu = () => {};
+            }
+            if (typeof panelMgr._onMenuSourceEnter === 'function' && !this._origPanelSourceEnter) {
+                this._origPanelSourceEnter = panelMgr._onMenuSourceEnter;
+                panelMgr._onMenuSourceEnter = () => Clutter.EVENT_PROPAGATE;
+            }
+        }
+
         this._skipStartupOverview();
         this._settings = this.getSettings();
         this._distro = detectDistro();
@@ -158,6 +180,27 @@ export default class ElsaCuteWinStartExtension extends Extension {
     }
 
     disable() {
+        if (this._fullscreenRevealTimerId) {
+            GLib.Source.remove(this._fullscreenRevealTimerId);
+            this._fullscreenRevealTimerId = 0;
+        }
+        for (const { obj, id } of this._fullscreenMenuSignals || []) {
+            try { obj.disconnect(id); } catch (_) {}
+        }
+        this._fullscreenMenuSignals = [];
+
+        const panelMgr = Main.panel?.menuManager;
+        if (panelMgr) {
+            if (this._origPanelChangeMenu) {
+                panelMgr._changeMenu = this._origPanelChangeMenu;
+                this._origPanelChangeMenu = null;
+            }
+            if (this._origPanelSourceEnter) {
+                panelMgr._onMenuSourceEnter = this._origPanelSourceEnter;
+                this._origPanelSourceEnter = null;
+            }
+        }
+
         if (this._startupCompleteId) {
             Main.layoutManager.disconnect(this._startupCompleteId);
             this._startupCompleteId = 0;
@@ -335,6 +378,45 @@ export default class ElsaCuteWinStartExtension extends Extension {
         }
         if (!anyOpen)
             target.startMenu.open(true);
+    }
+
+    _hasOpenOverlayMenu() {
+        if ((this._panels || []).some(p => p.startMenu?.isOpen || p.rightMenu?.isOpen))
+            return true;
+        if (Main.panel?.statusArea?.quickSettings?.menu?.isOpen)
+            return true;
+        if (Main.panel?.statusArea?.dateMenu?.menu?.isOpen)
+            return true;
+        return false;
+    }
+
+    _applyFullscreenPanelReveal(reveal) {
+        for (const p of this._panels || []) {
+            const container = p.container;
+            if (!container) continue;
+            const idx = Main.layoutManager._findActor?.(container) ?? -1;
+            if (idx !== -1 && Main.layoutManager._trackedActors?.[idx])
+                Main.layoutManager._trackedActors[idx].trackFullscreen = !reveal;
+            if (reveal)
+                container.show();
+        }
+        Main.layoutManager._updateVisibility?.();
+    }
+
+    _scheduleFullscreenRevealSync() {
+        if (this._fullscreenRevealTimerId) {
+            GLib.Source.remove(this._fullscreenRevealTimerId);
+            this._fullscreenRevealTimerId = 0;
+        }
+        if (this._hasOpenOverlayMenu()) {
+            this._applyFullscreenPanelReveal(true);
+            return;
+        }
+        this._fullscreenRevealTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 180, () => {
+            this._fullscreenRevealTimerId = 0;
+            this._applyFullscreenPanelReveal(this._hasOpenOverlayMenu());
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _connectSignal(obj, signal, callback) {
@@ -1549,6 +1631,8 @@ export default class ElsaCuteWinStartExtension extends Extension {
                 staticMenus.push(startMenu, rightMenu);
                 menuManager.addMenu(startMenu);
                 menuManager.addMenu(rightMenu);
+                startMenu.connect('open-state-changed', () => this._scheduleFullscreenRevealSync());
+                rightMenu.connect('open-state-changed', () => this._scheduleFullscreenRevealSync());
 
                 startBtn.connect('button-press-event', (_actor, event) => {
                     const button = event.get_button();
